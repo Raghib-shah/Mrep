@@ -1,0 +1,55 @@
+# M-REP — local development stack
+# Starts PostgreSQL 16 + PostGIS and Redis. The backend container is
+# included so `docker compose up` brings the whole stack up together;
+# see README.md "PostgreSQL status" — the API currently runs on its
+# in-memory store in dev and the migrations in backend/migrations/
+# are applied to this database when the Postgres adapter is wired.
+services:
+  postgres:
+    image: postgis/postgis:16-3.4
+    container_name: mrep-postgres
+    environment:
+      POSTGRES_USER: mrep
+      POSTGRES_PASSWORD: mrep_dev_only
+      POSTGRES_DB: mrep
+    ports:
+      - "5432:5432"
+    volumes:
+      - mrep_pgdata:/var/lib/postgresql/data
+      - ./backend/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mrep -d mrep"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: mrep-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build: ./backend
+    container_name: mrep-backend
+    environment:
+      PORT: 3000
+      DATABASE_URL: postgres://mrep:mrep_dev_only@postgres:5432/mrep
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: dev_only_change_me
+      SEED_ON_START: "true"
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  mrep_pgdata:

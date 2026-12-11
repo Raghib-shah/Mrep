@@ -1,0 +1,64 @@
+import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Store } from '../store/store';
+import { JwtAuthGuard } from '../common/guards';
+import { CurrentUser } from '../common/auth-context';
+import { ScopeService } from '../common/scope';
+import type { User } from '../store/types';
+
+@Controller('reports')
+@UseGuards(JwtAuthGuard)
+export class ReportsController {
+  constructor(private store: Store, private scope: ScopeService) {}
+  private scopedVisits(u: User, q: Record<string, unknown>) {
+    let all = [...this.store.visits.values()].filter(v => this.scope.sameCompany(u, v.companyId));
+    if (u.role === 'MR') all = all.filter(v => v.employeeId === u.id);
+    if (q.employeeId) all = all.filter(v => v.employeeId === String(q.employeeId));
+    if (q.from) all = all.filter(v => v.startTime.slice(0, 10) >= String(q.from));
+    if (q.to) all = all.filter(v => v.startTime.slice(0, 10) <= String(q.to));
+    if (q.doctorId) all = all.filter(v => v.doctorId === String(q.doctorId));
+    if (q.clinicId) all = all.filter(v => v.clinicId === String(q.clinicId));
+    return all;
+  }
+  @Get('attendance') attendance(@CurrentUser() u: User, @Query() q: Record<string, unknown>) {
+    let all = [...this.store.attendance.values()].filter(a => this.scope.sameCompany(u, a.companyId));
+    if (u.role === 'MR') all = all.filter(a => a.employeeId === u.id);
+    if (q.employeeId) all = all.filter(a => a.employeeId === String(q.employeeId));
+    if (q.from) all = all.filter(a => a.date >= String(q.from));
+    if (q.to) all = all.filter(a => a.date <= String(q.to));
+    const byEmployee = new Map<string, { employeeId: string; days: number; late: number; earlyDeparture: number; autoClosed: number }>();
+    for (const a of all) {
+      const r = byEmployee.get(a.employeeId) ?? { employeeId: a.employeeId, days: 0, late: 0, earlyDeparture: 0, autoClosed: 0 };
+      r.days++; if (a.late) r.late++; if (a.earlyDeparture) r.earlyDeparture++; if (a.autoClosed) r.autoClosed++;
+      byEmployee.set(a.employeeId, r);
+    }
+    return { totalDays: all.length, late: all.filter(a => a.late).length, earlyDeparture: all.filter(a => a.earlyDeparture).length, autoClosed: all.filter(a => a.autoClosed).length, byEmployee: [...byEmployee.values()] };
+  }
+  @Get('plan-compliance') planCompliance(@CurrentUser() u: User, @Query() q: Record<string, unknown>) {
+    const month = String(q.month ?? new Date().toISOString().slice(0, 7));
+    let plans = [...this.store.tourPlans.values()].filter(p => this.scope.sameCompany(u, p.companyId) && p.month === month);
+    if (u.role === 'MR') plans = plans.filter(p => p.employeeId === u.id);
+    if (q.employeeId) plans = plans.filter(p => p.employeeId === String(q.employeeId));
+    const rows = plans.map(p => {
+      const entries = [...this.store.tourPlanEntries.values()].filter(e => e.planId === p.id);
+      const visits = this.scopedVisits(u, { from: `${month}-01`, to: `${month}-31` }).filter(v => v.employeeId === p.employeeId);
+      const planned = entries.length;
+      const completed = entries.filter(e => e.status === 'COMPLETED').length;
+      const missed = entries.filter(e => e.status === 'MISSED').length;
+      const unplanned = visits.filter(v => !v.planEntryId).length;
+      return { employeeId: p.employeeId, month, planned, completed, missed, unplanned, onTime: visits.filter(v => v.verdict === 'VERIFIED').length, compliancePct: planned ? Math.round((completed / planned) * 100) : 0 };
+    });
+    return { month, rows };
+  }
+  @Get('visits') visits(@CurrentUser() u: User, @Query() q: Record<string, unknown>) {
+    const all = this.scopedVisits(u, q);
+    const byStatus = new Map<string, number>();
+    for (const v of all) byStatus.set(v.status, (byStatus.get(v.status) ?? 0) + 1);
+    const byDoctor = new Map<string, number>();
+    for (const v of all) byDoctor.set(v.doctorId, (byDoctor.get(v.doctorId) ?? 0) + 1);
+    return { total: all.length, byStatus: Object.fromEntries(byStatus), byDoctor: Object.fromEntries(byDoctor), verified: all.filter(v => v.verdict === 'VERIFIED').length, flagged: all.filter(v => v.verdict === 'FLAGGED').length, rejected: all.filter(v => v.verdict === 'REJECTED').length };
+  }
+  @Get('flagged') flagged(@CurrentUser() u: User, @Query() q: Record<string, unknown>) {
+    const all = this.scopedVisits(u, q).filter(v => v.verdict === 'FLAGGED' || v.verdict === 'REJECTED');
+    return all.map(v => ({ id: v.id, employeeId: v.employeeId, doctorId: v.doctorId, clinicId: v.clinicId, startTime: v.startTime, verdict: v.verdict, reasons: v.reasons, distanceM: v.distanceM, accuracyM: v.accuracyM, reviewRequested: v.reviewRequested }));
+  }
+}

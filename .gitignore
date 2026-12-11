@@ -1,0 +1,43 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.*
+
+# Build outputs
+dist/
+build/
+out/
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+*.snap
+
+# Test / coverage
+coverage/
+.jest-cache/
+test-results/
+
+# Env / secrets — NEVER commit real credentials
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+*.p12
+*.keystore
+*.jks
+google-services.json
+GoogleService-Info.plist
+firebase_options.dart
+
+# Logs / OS / editors
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.iml
+
+# Local tooling (not part of the product)
+tools/

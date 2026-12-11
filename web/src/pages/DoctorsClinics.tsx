@@ -1,0 +1,139 @@
+import { useEffect, useState } from 'react';
+import { decideClinic, getClinicRequests, getClinics, getDoctors } from '../api/service';
+import { EmptyState, ErrorState, LoadingSkeleton, PageHeader, StatusChip, Toast } from '../components/ui';
+import type { Clinic, ClinicRequest, Doctor } from '../types';
+
+type Tab = 'doctors' | 'clinics' | 'queue';
+
+export default function DoctorsClinics(): JSX.Element {
+  const [tab, setTab] = useState<Tab>('doctors');
+  const [doctors, setDoctors] = useState<Doctor[]>([]);
+  const [clinics, setClinics] = useState<Clinic[]>([]);
+  const [queue, setQueue] = useState<ClinicRequest[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [toast, setToast] = useState('');
+  const [selectedClinic, setSelectedClinic] = useState<Clinic | null>(null);
+
+  const load = async () => {
+    setLoading(true); setError('');
+    try {
+      const [d, c, q] = await Promise.all([getDoctors(), getClinics(), getClinicRequests()]);
+      setDoctors(d); setClinics(c); setQueue(q);
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not load doctors and clinics.'); }
+    finally { setLoading(false); }
+  };
+  useEffect(() => { void load(); }, []);
+
+  const pending = queue.filter((q) => q.status === 'PENDING').length;
+  const act = async (id: string, approve: boolean) => {
+    try {
+      await decideClinic(id, approve);
+      setToast(approve ? 'Clinic pin approved — the location can now enter tour plans.' : 'Clinic pin rejected with reason recorded.');
+      await load();
+      setTimeout(() => setToast(''), 4000);
+    } catch (e) { setError(e instanceof Error ? e.message : 'Action failed.'); }
+  };
+
+  return (
+    <div>
+      <PageHeader title="Doctors & Clinics" sub="CRM records for doctors and their clinic locations. Only approved locations can enter a tour plan." />
+      {error ? <ErrorState message={error} onRetry={() => void load()} /> : null}
+      <div className="tabs" role="tablist">
+        <button type="button" role="tab" aria-selected={tab === 'doctors'} className={`tab${tab === 'doctors' ? ' active' : ''}`} onClick={() => setTab('doctors')}>Doctors ({doctors.length})</button>
+        <button type="button" role="tab" aria-selected={tab === 'clinics'} className={`tab${tab === 'clinics' ? ' active' : ''}`} onClick={() => setTab('clinics')}>Clinics ({clinics.length})</button>
+        <button type="button" role="tab" aria-selected={tab === 'queue'} className={`tab${tab === 'queue' ? ' active' : ''}`} onClick={() => setTab('queue')}>Pinning approval queue ({pending} pending)</button>
+      </div>
+
+      {loading ? <LoadingSkeleton /> : tab === 'doctors' ? (
+        <div className="card">
+          {doctors.length === 0 ? <EmptyState icon="✚" title="No doctors yet" body="MRs submit doctor requests from the mobile app; approved doctors appear here." /> : (
+            <div className="table-wrap"><table>
+              <thead><tr><th>Doctor</th><th>Specialization</th><th>Class</th><th>Clinic</th><th>Assigned MR</th><th>Suggested / month</th><th>Status</th></tr></thead>
+              <tbody>
+                {doctors.map((d) => (
+                  <tr key={d.id}>
+                    <td><span className="strong">{d.name}</span><div className="meta">{d.territory}</div></td>
+                    <td>{d.specialization}</td>
+                    <td><span className="chip chip-blue">Class {d.doctorClass}</span></td>
+                    <td>{d.clinicName}</td>
+                    <td>{d.assignedMr}</td>
+                    <td>{d.suggestedVisitsPerMonth} visits</td>
+                    <td><StatusChip status={d.status} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table></div>
+          )}
+          <p style={{ fontSize: 12, color: 'var(--muted)', margin: '16px 0 0' }}>Visit frequency follows doctor class — A: 4/month, B: 2/month, C: 1/month (policy, configurable).</p>
+        </div>
+      ) : tab === 'clinics' ? (
+        <div className="grid two">
+          <div className="card">
+            <h3>Approved clinics</h3>
+            <p className="sub">Select a clinic to see its pin and geofence.</p>
+            <div className="table-wrap"><table>
+              <thead><tr><th>Clinic</th><th>Radius</th><th>Hours</th><th /></tr></thead>
+              <tbody>
+                {clinics.map((c) => (
+                  <tr key={c.id} style={selectedClinic?.id === c.id ? { background: '#eff6ff' } : undefined}>
+                    <td><span className="strong">{c.name}</span><div className="meta">{c.address}</div></td>
+                    <td>{c.radiusM} m</td>
+                    <td>{c.visitingHours}</td>
+                    <td><button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedClinic(c)}>Map</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table></div>
+          </div>
+          <div className="card">
+            <h3>{selectedClinic ? selectedClinic.name : 'Clinic pin'}</h3>
+            <p className="sub">{selectedClinic ? `${selectedClinic.lat.toFixed(4)}, ${selectedClinic.lng.toFixed(4)} · Geofence radius ${selectedClinic.radiusM} m` : 'Pick a clinic on the left to preview its pinned location.'}</p>
+            <div className="map-placeholder" role="img" aria-label={selectedClinic ? `Map placeholder showing the pinned location of ${selectedClinic.name} with a ${selectedClinic.radiusM} metre geofence circle` : 'Map placeholder'}>
+              {selectedClinic ? (
+                <>
+                  <div className="map-radius" />
+                  <div className="map-pin"><div className="pin" /><div className="pin-label">{selectedClinic.name}</div></div>
+                  <div className="map-caption">Geofence {selectedClinic.radiusM} m · {selectedClinic.visitingHours}</div>
+                </>
+              ) : <div className="map-caption">No clinic selected</div>}
+            </div>
+            <p style={{ fontSize: 12, color: 'var(--muted)', margin: '12px 0 0' }}>
+              Map placeholder — the live map provider is connected at deployment. Pins are captured on the phone
+              from several GPS readings over ~15 seconds (best reading kept) with a time- and location-stamped signboard photo.
+            </p>
+          </div>
+        </div>
+      ) : (
+        <div className="card">
+          <h3>Pinning approval queue</h3>
+          <p className="sub">The MR stood at the clinic and tapped Pin Location. Review the pin, signboard photo, address and the phone&apos;s integrity result before approving.</p>
+          {pending === 0 ? <EmptyState icon="✓" title="Queue is clear" body="New clinic pins from MRs will appear here for manager approval." /> : (
+            <div className="table-wrap"><table>
+              <thead><tr><th>Doctor &amp; clinic</th><th>Coordinates</th><th>Requested by</th><th>Integrity</th><th>Actions</th></tr></thead>
+              <tbody>
+                {queue.map((q) => (
+                  <tr key={q.id}>
+                    <td><span className="strong">{q.doctorName}</span><div className="meta">{q.specialization} · Class {q.doctorClass}</div><div className="meta">{q.clinicName} — {q.address}</div></td>
+                    <td>{q.lat.toFixed(4)}, {q.lng.toFixed(4)}</td>
+                    <td>{q.requestedBy}<div className="meta">{q.requestedAt}</div></td>
+                    <td><StatusChip status={q.integrity === 'Passed' ? 'Verified' : 'Rejected'} /></td>
+                    <td>
+                      {q.status === 'PENDING' ? (
+                        <div className="btn-row">
+                          <button type="button" className="btn btn-teal btn-sm" onClick={() => void act(q.id, true)}>Approve pin</button>
+                          <button type="button" className="btn btn-danger btn-sm" onClick={() => void act(q.id, false)}>Reject</button>
+                        </div>
+                      ) : <StatusChip status={q.status} />}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table></div>
+          )}
+        </div>
+      )}
+      {toast ? <Toast message={toast} /> : null}
+    </div>
+  );
+}
