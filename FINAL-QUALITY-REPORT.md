@@ -167,9 +167,15 @@ PostgreSQL left running. Delivered DB state: freshly reset + seeded
 - Repo: `Raghib-shah/Mrep`, branch `main`.
 - Procedure: snapshot push per `snapshot-push.md` (manifest from
   `git ls-files`, sync-base comparison against the recorded commit,
-  `github push-files`, sync record updated). [Commit SHA + verification
-  to be filled in after the push — see sync record
-  `~/workspace/m-rep.muse-github-snapshot-sync.json`.]
+  `github push-files`, sync record updated).
+- **Commit: `34699d64346aec718f7df355bf70e323be8ca0d1`** (2026-12-11).
+  Message: "M-REP Step 6: live Postgres adapter, Flutter verified, E2E +
+  pilot gate 46/46, providers wired, planned-review + device fixes
+  (backend 63/63, mobile 28/28)". Verified by reading back from GitHub:
+  repo head is this commit, `FINAL-QUALITY-REPORT.md` and
+  `backend/src/visits/visits.controller.ts` (contains `planned-review`)
+  read back successfully. Sync record:
+  `~/workspace/m-rep.muse-github-snapshot-sync.json` (129 paths).
 - Nothing published or deployed anywhere else. Local + GitHub only.
 
 ## 8. Files changed in Step 6
