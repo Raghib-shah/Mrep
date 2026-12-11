@@ -10,7 +10,7 @@ import '../services/demo_api.dart';
 import '../services/device_trust.dart';
 import '../services/local_database.dart';
 import '../services/location_service.dart';
-import '../services/sync_service.dart';
+import '../services/sync_service.dart' as sync;
 
 /// App-wide state (provider). Owns auth, demo-mode fallback, the active
 /// visit + timer, attendance, plan/doctors cache, and the sync queue.
@@ -26,12 +26,11 @@ class AppState extends ChangeNotifier {
     AttestationService? attestationService,
     IntegrityService? integrityService,
   })  : _httpApi = api ?? HttpApiClient(),
+        _api = api ?? HttpApiClient(),
         _localDb = localDatabase ?? LocalDatabase.instance,
         _deviceKeys = deviceKeyService ?? StubDeviceKeyService(),
         _attestation = attestationService ?? StubAttestationService(),
-        _integrity = integrityService ?? StubIntegrityService() {
-    _api = _httpApi;
-  }
+        _integrity = integrityService ?? StubIntegrityService();
 
   final ApiClient _httpApi;
   final LocalDatabase _localDb;
@@ -111,7 +110,7 @@ class AppState extends ChangeNotifier {
 
   bool get isLoggedIn => _user != null;
   bool get needsSyncPrompt =>
-      needsSyncPrompt(lastSyncAt: _lastSyncAt, now: DateTime.now());
+      sync.needsSyncPrompt(lastSyncAt: _lastSyncAt, now: DateTime.now());
 
   List<TourPlanEntry> get todaysPlan {
     final String todayStr = DateTime.now().toIso8601String().substring(0, 10);
@@ -363,6 +362,10 @@ class AppState extends ChangeNotifier {
         payload: <String, dynamic>{
           'clientId': clientId,
           'type': 'start-day',
+          // Step 4 fix: POST /sync reads date/startTime/deviceTime — the old
+          // payload carried none of them, so a synced day had null times.
+          'date': day.date,
+          'startTime': day.startedAtUtc?.toIso8601String(),
           'latitude': best.latitude,
           'longitude': best.longitude,
           'accuracyM': best.accuracyM,
@@ -415,12 +418,19 @@ class AppState extends ChangeNotifier {
         syncState: SyncState.saved,
       );
       await _localDb.saveAttendance(ended);
+      // Step 4 fix: end-day MERGES into the same outbox item (same clientId
+      // as start-day — enqueue() replaces on primary key), so POST /sync
+      // receives one complete day with startTime + endTime instead of two
+      // orphan records with null times.
       await _localDb.enqueue(OutboxItem(
-        clientId: clientId,
+        clientId: _today!.clientId,
         kind: 'attendance',
         payload: <String, dynamic>{
-          'clientId': clientId,
+          'clientId': _today!.clientId,
           'type': 'end-day',
+          'date': ended.date,
+          'startTime': _today!.startedAtUtc?.toIso8601String(),
+          'endTime': ended.endedAtUtc?.toIso8601String(),
           'latitude': best.latitude,
           'longitude': best.longitude,
           'accuracyM': best.accuracyM,
@@ -502,6 +512,13 @@ class AppState extends ChangeNotifier {
           'clientId': clientId,
           'type': 'start',
           'doctorId': entry.doctor.id,
+          // Step 4 fix: POST /sync requires clinicId and judges from
+          // startTime/endTime/deviceStartTime/deviceEndTime — the old payload
+          // carried none of them, so a synced visit was REJECTED
+          // ('Clinic not found') or judged with a 0-minute duration.
+          'clinicId': entry.doctor.clinic.id,
+          'startTime': visit.startedAtUtc.toIso8601String(),
+          'deviceStartTime': visit.startedAtUtc.toIso8601String(),
           'readings': readings.map((GpsReading r) => r.toJson()).toList(),
           'signature': signature,
           if (outsidePlanReason != null) 'outsidePlanReason': outsidePlanReason,
@@ -515,6 +532,7 @@ class AppState extends ChangeNotifier {
         final Visit serverVisit = await _api.startVisit(
           clientId: clientId,
           doctorId: entry.doctor.id,
+          clinicId: entry.doctor.clinic.id,
           readings: readings,
           signature: signature,
           outsidePlanReason: outsidePlanReason,
@@ -584,14 +602,38 @@ class AppState extends ChangeNotifier {
       }
       ended = ended.copyWith(reasons: reasons);
       await _localDb.saveVisit(ended);
+      // Step 4 fix: end MERGES into the start outbox item (same clientId —
+      // enqueue() replaces on primary key), so POST /sync receives ONE
+      // complete visit record (start + end times, both reading bursts).
+      // The old code enqueued a separate 'end' item with a new clientId and
+      // no clinicId/times, which the server rejected as 'Clinic not found'.
+      // The start burst is recovered from the queued start item; if it is
+      // gone (already synced live), the end burst stands in for both.
+      List<Map<String, dynamic>> startReadings = <Map<String, dynamic>>[];
+      try {
+        final List<OutboxItem> pending = await _localDb.pendingOutbox();
+        final OutboxItem existing = pending.firstWhere(
+          (OutboxItem o) => o.clientId == active.clientId,
+        );
+        startReadings = (existing.payload['readings'] as List<dynamic>? ?? <dynamic>[])
+            .cast<Map<String, dynamic>>();
+      } catch (_) {}
+      final List<Map<String, dynamic>> endReadings =
+          readings.map((GpsReading r) => r.toJson()).toList();
       await _localDb.enqueue(OutboxItem(
-        clientId: clientId,
+        clientId: active.clientId,
         kind: 'visit',
         payload: <String, dynamic>{
-          'clientId': clientId,
-          'type': 'end',
-          'visitClientId': active.clientId,
-          'readings': readings.map((GpsReading r) => r.toJson()).toList(),
+          'clientId': active.clientId,
+          'type': 'visit',
+          'doctorId': active.doctor.id,
+          'clinicId': active.doctor.clinic.id,
+          'startTime': active.startedAtUtc.toIso8601String(),
+          'endTime': ended.endedAtUtc?.toIso8601String(),
+          'deviceStartTime': active.startedAtUtc.toIso8601String(),
+          'deviceEndTime': ended.endedAtUtc?.toIso8601String(),
+          'readings': startReadings.isNotEmpty ? startReadings : endReadings,
+          'endReadings': endReadings,
           'signature': signature,
         },
       ));
@@ -685,6 +727,8 @@ class AppState extends ChangeNotifier {
         'clientId': clientId,
         'type': 'request-review',
         'doctorId': entry.doctor.id,
+        if (entry.doctor.clinic.id.isNotEmpty) 'clinicId': entry.doctor.clinic.id,
+        'planEntryId': entry.id,
         'reason': reason,
       },
     ));
@@ -692,7 +736,16 @@ class AppState extends ChangeNotifier {
     _pendingSyncCount = await _safePendingCount();
     notifyListeners();
     try {
-      await _api.requestVisitReview(visitId: clientId, reason: reason);
+      // Step 6: a planned visit has no visit id — the old call posted to
+      // /visits/<local-uuid>/request-review and always 404d. The planned
+      // endpoint creates the FLAGGED review record directly.
+      await _api.requestPlannedReview(
+        doctorId: entry.doctor.id,
+        clinicId: entry.doctor.clinic.id.isEmpty ? null : entry.doctor.clinic.id,
+        planEntryId: entry.id,
+        reason: reason,
+        clientId: clientId,
+      );
     } catch (_) {
       // Offline: the request stays in the outbox for retry.
     }
@@ -770,7 +823,7 @@ class AppState extends ChangeNotifier {
         return;
       }
       // Mark syncing in the UI while the batch runs.
-      final SyncResult result = await runSyncStep(
+      final sync.SyncResult result = await sync.runSyncStep(
         pending: pending,
         api: _api,
         serverPlanChanged: serverPlanChanged,

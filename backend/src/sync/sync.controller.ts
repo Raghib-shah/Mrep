@@ -36,8 +36,27 @@ export class SyncController {
     }
     for (const v of visits) {
       const clientId = String(v.clientId ?? '');
+      // Step 6: a planned-visit Request Review is not a visit record — it
+      // has no clinicId/times/readings, so the normal sync path would reject
+      // it as 'Clinic not found' forever. Route it to the planned-review
+      // record instead (FLAGGED, never Verified, idempotent by clientId).
+      if (String(v.type ?? '') === 'request-review') {
+        try {
+          const rec = this.visitsCtrl.createPlannedReview(u, v);
+          out.visits.push({ clientId, status: 'FLAGGED', verdict: 'FLAGGED', record: rec });
+        } catch (e) {
+          const r = (e as { response?: { error?: { message?: string } }; message?: string }).response?.error?.message ?? (e instanceof Error ? e.message : 'Request review failed');
+          out.visits.push({ clientId, status: 'REJECTED', reason: r });
+        }
+        continue;
+      }
       const key = clientId ? `${u.id}:visit:${clientId}` : '';
       if (key && this.store.idempotency.has(key)) { out.visits.push({ clientId, status: 'DUPLICATE_IGNORED', record: this.store.idempotency.get(key) }); continue; }
+      // A visit already started live (POST /visits/start) is stored under the
+      // visit-start: key — the same clientId must not create a second record
+      // when the phone later syncs its outbox copy (Step 4 E2E finding).
+      const liveKey = clientId ? `${u.id}:visit-start:${clientId}` : '';
+      if (liveKey && this.store.idempotency.has(liveKey)) { out.visits.push({ clientId, status: 'DUPLICATE_IGNORED', record: this.store.idempotency.get(liveKey) }); continue; }
       const clinicId = String(v.clinicId ?? '');
       const clinic = this.store.clinics.get(clinicId);
       if (!clinic) { out.visits.push({ clientId, status: 'REJECTED', reason: 'Clinic not found' }); continue; }

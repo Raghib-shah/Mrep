@@ -239,7 +239,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
               const SizedBox(height: 24),
               ElevatedButton(
                 onPressed: state.loading ? null : _submit,
-                child: const Text('Change password'),
+                child: const Text('Save new password'),
               ),
             ],
           ),

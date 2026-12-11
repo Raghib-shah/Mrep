@@ -178,7 +178,7 @@ export interface Visit {
 
 export interface ApprovalItem {
   id: string;
-  kind: 'Joiner' | 'Device' | 'Clinic pinning' | 'Exit' | 'Extended duty';
+  kind: 'Joiner' | 'Device' | 'Clinic pinning' | 'Exit' | 'Extended duty' | 'Visit review';
   title: string;
   detail: string;
   requestedBy: string;

@@ -1,5 +1,15 @@
 # M-REP — Quality Report
 
+> **Status update (Step 6, 2026-12-11):** most limitations below are now
+> resolved — live PostgreSQL + RLS (Steps 1–2), Flutter SDK + analyze 0
+> errors + tests (Step 3), end-to-end live pass (Step 4), real providers
+> behind env config (Step 5), pilot gate 46/46 (Step 6). Final numbers:
+> backend **63/63**, mobile **28/28**, web build PASS. See
+> [FINAL-QUALITY-REPORT.md](FINAL-QUALITY-REPORT.md) for the current,
+> fully re-verified status and the remaining honest limitations (debug APK
+> not built, no real device/GPS/attestation, providers need keys).
+> The rest of this file is the original build report, kept for history.
+
 Verified by the build coordinator on 2026-12-11, after the three
 builders (backend, web, mobile) reported done. Every check below was
 re-run by the coordinator — builder claims were not taken on trust.

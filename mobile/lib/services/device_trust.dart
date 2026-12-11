@@ -169,7 +169,7 @@ class StubIntegrityService implements IntegrityService {
 
   @override
   Future<IntegrityResult> check() async {
-    if (_forceResult != null) return _forceResult!;
+    if (_forceResult != null) return _forceResult;
     debugPrint('[StubIntegrity] clean (stubbed detection — real checks need platform channels)');
     return const IntegrityResult(isClean: true, details: 'Stub check: clean');
   }

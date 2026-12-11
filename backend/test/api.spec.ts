@@ -8,9 +8,9 @@ import type { User } from '../src/store/types';
 
 describe('M-REP API (e2e, in-memory store)', () => {
   let app: INestApplication; let store: Store; let auth: AuthService;
-  let admin: User; let asm: User; let mr: User; let otherMr: User;
+  let admin: User; let asm: User; let mr: User; let otherMr: User; let superAdmin: User;
   let companyId: string; let clinicId: string; let doctorId: string;
-  let adminToken: string; let asmToken: string; let mrToken: string;
+  let adminToken: string; let asmToken: string; let mrToken: string; let superToken: string;
 
   const login = async (loginId: string, pw: string) => {
     const r = await request(app.getHttpServer()).post('/api/v1/auth/login').send({ loginId, password: pw });
@@ -29,6 +29,7 @@ describe('M-REP API (e2e, in-memory store)', () => {
     asm = await auth.createUser({ companyId, loginId: 'asm.ahmed', name: 'Ahmed Raza', role: 'ASM', managerId: admin.id, state: 'ACTIVE' }, 'Asm@123');
     mr = await auth.createUser({ companyId, loginId: 'mr.ali', name: 'Ali Khan', role: 'MR', territory: 'Clifton', managerId: asm.id, state: 'ACTIVE' }, 'Mr@123');
     otherMr = await auth.createUser({ companyId: otherCompany.id, loginId: 'mr.other', name: 'Other MR', role: 'MR', state: 'ACTIVE' }, 'Mr@123');
+    superAdmin = await auth.createUser({ companyId: null, loginId: 'super.test', name: 'Super Admin', role: 'SUPER_ADMIN', state: 'ACTIVE' }, 'Super@123');
     store.devices.set(store.id(), { id: store.id(), companyId, userId: mr.id, publicKey: 'pk-mr-ali', platform: 'android', status: 'APPROVED', attestation: { provider: 'stub-play-integrity', passed: true, detail: 'test', checkedAt: store.now() }, autoRecoveries30d: 0, createdAt: store.now(), updatedAt: store.now() });
     const doc = { id: store.id(), companyId, name: 'Dr. Ayesha Khan', specialization: 'Cardiology', doctorClass: 'A' as const, territory: 'Clifton', assignedMrId: mr.id, status: 'ACTIVE' as const, createdAt: store.now(), updatedAt: store.now() };
     store.doctors.set(doc.id, doc); doctorId = doc.id;
@@ -37,6 +38,7 @@ describe('M-REP API (e2e, in-memory store)', () => {
     adminToken = (await login('admin.nova', 'Admin@123')).body.accessToken;
     asmToken = (await login('asm.ahmed', 'Asm@123')).body.accessToken;
     mrToken = (await login('mr.ali', 'Mr@123')).body.accessToken;
+    superToken = (await login('super.test', 'Super@123')).body.accessToken;
   });
   afterAll(async () => { await app.close(); });
 
@@ -90,10 +92,36 @@ describe('M-REP API (e2e, in-memory store)', () => {
     const payload = { visits: [{ clientId: '11111111-2222-4333-8444-555555555555', doctorId, clinicId, startTime: start, endTime: now.toISOString(), deviceStartTime: start, deviceEndTime: now.toISOString(), readings: [{ lat: 24.81305, lng: 67.03505, accuracy: 10, mock: false, timestamp: start }], endReadings: [{ lat: 24.81305, lng: 67.03505, accuracy: 10, mock: false, timestamp: now.toISOString() }] }] };
     const r1 = await request(app.getHttpServer()).post('/api/v1/sync').set('Authorization', `Bearer ${mrToken}`).send(payload);
     expect(r1.status).toBe(201); expect(r1.body.results.visits[0].status).toBeTruthy();
+    // Step 4 fix: clock-drift is judged on the END device time, not the start
+    // device time — a 10-min visit whose device end time matches the server
+    // must NOT trip CLOCK_DRIFT (previously every visit >= 5 min flagged).
+    expect((r1.body.results.visits[0].reasons as string[]).join(' ')).not.toContain('CLOCK_DRIFT');
     const r2 = await request(app.getHttpServer()).post('/api/v1/sync').set('Authorization', `Bearer ${mrToken}`).send(payload);
     expect(r2.body.results.visits[0].status).toBe('DUPLICATE_IGNORED');
     const list = await request(app.getHttpServer()).get('/api/v1/visits').set('Authorization', `Bearer ${mrToken}`);
     const mine = list.body.data.filter((v: { clientId: string }) => v.clientId === '11111111-2222-4333-8444-555555555555');
+    expect(mine.length).toBe(1);
+  });
+  it('sync batch: visit without deviceEndTime still flags CLOCK_DRIFT (fallback to start time)', async () => {
+    // Window 40–30 min ago: no overlap with the earlier test's visit (same
+    // doctor), so the only expected flag is CLOCK_DRIFT from the start time.
+    const now = new Date(); const end = new Date(now.getTime() - 30 * 60000).toISOString(); const start = new Date(now.getTime() - 40 * 60000).toISOString();
+    const payload = { visits: [{ clientId: '22222222-3333-4444-8555-666666666666', doctorId, clinicId, startTime: start, endTime: end, deviceStartTime: start, readings: [{ lat: 24.81305, lng: 67.03505, accuracy: 10, mock: false, timestamp: start }], endReadings: [{ lat: 24.81305, lng: 67.03505, accuracy: 10, mock: false, timestamp: end }] }] };
+    const r = await request(app.getHttpServer()).post('/api/v1/sync').set('Authorization', `Bearer ${mrToken}`).send(payload);
+    expect(r.status).toBe(201);
+    expect(r.body.results.visits[0].status).toBe('FLAGGED');
+    expect((r.body.results.visits[0].reasons as string[]).join(' ')).toContain('CLOCK_DRIFT');
+  });
+  it('sync batch: visit already started live is not duplicated by the outbox sync', async () => {
+    const clientId = '33333333-4444-4555-8666-777777777777';
+    const started = await request(app.getHttpServer()).post('/api/v1/visits/start').set('Authorization', `Bearer ${mrToken}`).send({ clientId, doctorId, clinicId, readings: [{ lat: 24.81305, lng: 67.03505, accuracy: 10, mock: false, timestamp: new Date().toISOString() }] });
+    expect(started.status).toBe(201);
+    const now = new Date(); const start = new Date(now.getTime() - 10 * 60000).toISOString();
+    const payload = { visits: [{ clientId, doctorId, clinicId, startTime: start, endTime: now.toISOString(), deviceStartTime: start, deviceEndTime: now.toISOString(), readings: [{ lat: 24.81305, lng: 67.03505, accuracy: 10, mock: false, timestamp: start }], endReadings: [{ lat: 24.81305, lng: 67.03505, accuracy: 10, mock: false, timestamp: now.toISOString() }] }] };
+    const r = await request(app.getHttpServer()).post('/api/v1/sync').set('Authorization', `Bearer ${mrToken}`).send(payload);
+    expect(r.body.results.visits[0].status).toBe('DUPLICATE_IGNORED');
+    const list = await request(app.getHttpServer()).get('/api/v1/visits').set('Authorization', `Bearer ${mrToken}`);
+    const mine = list.body.data.filter((v: { clientId: string }) => v.clientId === clientId);
     expect(mine.length).toBe(1);
   });
   it('tour plan entry with an unapproved clinic is rejected', async () => {
@@ -110,10 +138,58 @@ describe('M-REP API (e2e, in-memory store)', () => {
     const appr = await request(app.getHttpServer()).post(`/api/v1/devices/${reg.body.id}/approve`).set('Authorization', `Bearer ${mrToken}`);
     expect(appr.status).toBe(403); // MR role cannot approve at all
   });
+  it('GET /devices lists company devices for managers (Step 4 web fix)', async () => {
+    const r = await request(app.getHttpServer()).get('/api/v1/devices').set('Authorization', `Bearer ${asmToken}`);
+    expect(r.status).toBe(200);
+    expect(Array.isArray(r.body.data)).toBe(true);
+    expect(r.body.data.some((d: { userId: string }) => d.userId === mr.id)).toBe(true);
+    const mrList = await request(app.getHttpServer()).get('/api/v1/devices').set('Authorization', `Bearer ${mrToken}`);
+    expect(mrList.status).toBe(403); // MRs cannot list all devices
+  });
+  it('GET /clinics/requests lists pin requests (Step 4 route-order fix)', async () => {
+    // 'requests' must not be swallowed by GET /clinics/:id (was 404).
+    const r = await request(app.getHttpServer()).get('/api/v1/clinics/requests').set('Authorization', `Bearer ${asmToken}`);
+    expect(r.status).toBe(200);
+    expect(Array.isArray(r.body.data)).toBe(true);
+  });
   it('reports and dashboard respect scope and return real data', async () => {
     const r = await request(app.getHttpServer()).get('/api/v1/reports/visits').set('Authorization', `Bearer ${adminToken}`);
     expect(r.status).toBe(200); expect(typeof r.body.total).toBe('number');
     const d = await request(app.getHttpServer()).get('/api/v1/dashboard/today').set('Authorization', `Bearer ${asmToken}`);
     expect(d.status).toBe(200); expect(d.body.date).toBeTruthy();
+  });
+  it('planned-visit Request Review creates a FLAGGED record and is idempotent (Step 6)', async () => {
+    // OPS-9: a planned visit that could never start has no visit id — the
+    // old POST /visits/:id/request-review 404d on the local UUID.
+    const body = { clientId: '44444444-5555-4666-8777-888888888888', doctorId, reason: 'Clinic was closed early' };
+    const r1 = await request(app.getHttpServer()).post('/api/v1/visits/planned-review').set('Authorization', `Bearer ${mrToken}`).send(body);
+    expect(r1.status).toBe(201);
+    expect(r1.body.status).toBe('FLAGGED'); expect(r1.body.verdict).toBe('FLAGGED');
+    expect(r1.body.reviewRequested).toBe(true); expect(r1.body.clinicId).toBe(clinicId);
+    const r2 = await request(app.getHttpServer()).post('/api/v1/visits/planned-review').set('Authorization', `Bearer ${mrToken}`).send(body);
+    expect(r2.status).toBe(201); expect(r2.body.id).toBe(r1.body.id); // same clientId, no duplicate
+    const list = await request(app.getHttpServer()).get('/api/v1/visits').set('Authorization', `Bearer ${mrToken}`);
+    expect(list.body.data.filter((v: { clientId: string }) => v.clientId === body.clientId).length).toBe(1);
+  });
+  it('planned-visit Request Review via /sync resolves the clinic and is not rejected (Step 6)', async () => {
+    // The offline outbox item carries no clinicId/times/readings — the old
+    // sync path rejected it as 'Clinic not found' forever.
+    const clientId = '55555555-6666-4777-8888-999999999999';
+    const r = await request(app.getHttpServer()).post('/api/v1/sync').set('Authorization', `Bearer ${mrToken}`).send({ visits: [{ clientId, type: 'request-review', doctorId, reason: 'Doctor was on leave' }] });
+    expect(r.status).toBe(201);
+    expect(r.body.results.visits[0].status).toBe('FLAGGED');
+    expect(r.body.results.visits[0].verdict).toBe('FLAGGED');
+    const again = await request(app.getHttpServer()).post('/api/v1/sync').set('Authorization', `Bearer ${mrToken}`).send({ visits: [{ clientId, type: 'request-review', doctorId, reason: 'Doctor was on leave' }] });
+    expect(again.body.results.visits[0].status).toBe('FLAGGED'); // idempotent retry, still one record
+    const list = await request(app.getHttpServer()).get('/api/v1/visits').set('Authorization', `Bearer ${mrToken}`);
+    expect(list.body.data.filter((v: { clientId: string }) => v.clientId === clientId).length).toBe(1);
+  });
+  it('company-less user cannot register a device (Step 6 UUID fix)', async () => {
+    // Previously companyId '' was stored — an invalid UUID that made the
+    // Postgres flush fail and silently dropped the row. Now rejected early.
+    const r = await request(app.getHttpServer()).post('/api/v1/devices/register').set('Authorization', `Bearer ${superToken}`).send({ publicKey: 'pk-super', platform: 'android', attestationToken: 'stub-valid' });
+    expect(r.status).toBe(400); expect(r.body.error.message).toMatch(/No company/);
+    const mine = await request(app.getHttpServer()).get('/api/v1/devices/mine').set('Authorization', `Bearer ${superToken}`);
+    expect(mine.body.filter((d: { publicKey: string }) => d.publicKey === 'pk-super').length).toBe(0);
   });
 });

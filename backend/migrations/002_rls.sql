@@ -34,8 +34,12 @@ DO $$ DECLARE t TEXT; BEGIN
     EXECUTE format('CREATE POLICY tenant_isolation ON %I USING (company_id = app_current_company()) WITH CHECK (company_id = app_current_company())', t);
   END LOOP;
 END $$;
--- users: a user sees rows in their own company (or themselves).
-CREATE POLICY tenant_isolation ON users USING (company_id = app_current_company() OR id = app_current_company()::UUID);
+-- users: a user sees rows in their own company only.
+-- (An earlier version also had `OR id = app_current_company()::UUID`, which
+-- compared a USER id to a COMPANY id — always false, so it was dead. It was
+-- removed in Step 2. Super Admin rows (company_id NULL) are reached only via
+-- the privileged platform connection, never through a tenant session.)
+CREATE POLICY tenant_isolation ON users USING (company_id = app_current_company());
 -- audit_logs: company-scoped; platform rows (company_id NULL) are never visible to tenants.
 CREATE POLICY tenant_isolation ON audit_logs USING (company_id = app_current_company());
 

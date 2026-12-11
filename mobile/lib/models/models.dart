@@ -35,10 +35,17 @@ extension VisitStatusLabel on VisitStatus {
     }
   }
 
-  static VisitStatus fromString(String value) => VisitStatus.values.firstWhere(
-        (VisitStatus s) => s.name == value,
-        orElse: () => VisitStatus.planned,
-      );
+  // Step 4 fix: the live API returns UPPERCASE statuses (VERIFIED,
+  // IN_PROGRESS, ...). Match case-insensitively and ignore '_'/' ' so every
+  // server status maps to a real enum value instead of falling back to
+  // Planned for every live visit.
+  static VisitStatus fromString(String value) {
+    final String norm = value.toLowerCase().replaceAll(RegExp(r'[_\s]'), '');
+    return VisitStatus.values.firstWhere(
+      (VisitStatus s) => s.name.toLowerCase() == norm,
+      orElse: () => VisitStatus.planned,
+    );
+  }
 }
 
 enum SyncState { saved, syncing, synced }
@@ -109,18 +116,40 @@ class Policy {
     this.outsideDutyVisit = 'ALLOWED_WITH_REASON',
   });
 
-  factory Policy.fromJson(Map<String, dynamic> json) => Policy(
-        version: json['version'] as String? ?? 'v1.0',
-        dutyStart: json['dutyStart'] as String? ?? '09:00',
-        dutyEnd: json['dutyEnd'] as String? ?? '18:00',
-        graceMinutes: json['graceMinutes'] as int? ?? 30,
-        geofenceRadiusM: json['geofenceRadiusM'] as int? ?? 40,
-        maxGpsAccuracyM: json['maxGpsAccuracyM'] as int? ?? 30,
-        minVisitMinutes: json['minVisitMinutes'] as int? ?? 5,
-        planTimeToleranceMinutes: json['planTimeToleranceMinutes'] as int? ?? 30,
-        trackingIntervalMinutes: json['trackingIntervalMinutes'] as int? ?? 15,
-        outsideDutyVisit: json['outsideDutyVisit'] as String? ?? 'ALLOWED_WITH_REASON',
-      );
+  // Step 4 fix: the live API returns {version: <int>, settings: {...}} —
+  // version is a number (the old `as String?` cast threw at runtime) and
+  // every policy value lives under `settings`. The flat shape is still
+  // accepted so the demo client keeps working.
+  factory Policy.fromJson(Map<String, dynamic> json) {
+    final Map<String, dynamic> s =
+        json['settings'] as Map<String, dynamic>? ?? json;
+    String dutyStart = s['dutyStart'] as String? ?? '09:00';
+    String dutyEnd = s['dutyEnd'] as String? ?? '18:00';
+    final Map<String, dynamic>? windows =
+        s['dutyWindows'] as Map<String, dynamic>?;
+    if (windows != null && windows.isNotEmpty) {
+      final List<dynamic>? first = (windows.values.first as List<dynamic>?);
+      if (first != null && first.isNotEmpty) {
+        final Map<String, dynamic> w = first.first as Map<String, dynamic>;
+        dutyStart = w['start'] as String? ?? dutyStart;
+        dutyEnd = w['end'] as String? ?? dutyEnd;
+      }
+    }
+    return Policy(
+      version: json['version']?.toString() ?? 'v1.0',
+      dutyStart: dutyStart,
+      dutyEnd: dutyEnd,
+      graceMinutes: (s['graceMinutes'] as num?)?.toInt() ?? 30,
+      geofenceRadiusM: (s['geofenceRadiusM'] as num?)?.toInt() ?? 40,
+      maxGpsAccuracyM: (s['maxGpsAccuracyM'] as num?)?.toInt() ?? 30,
+      minVisitMinutes: (s['minVisitMinutes'] as num?)?.toInt() ?? 5,
+      planTimeToleranceMinutes:
+          (s['planTimeToleranceMinutes'] as num?)?.toInt() ?? 30,
+      trackingIntervalMinutes:
+          (s['trackingIntervalMinutes'] as num?)?.toInt() ?? 15,
+      outsideDutyVisit: s['outsideDutyVisit'] as String? ?? 'ALLOWED_WITH_REASON',
+    );
+  }
 
   factory Policy.defaults() => const Policy(version: 'v1.0');
 
@@ -148,13 +177,15 @@ class Clinic {
     this.visitingHours = '09:00-18:00',
   });
 
+  // Step 4 fix: the live API returns lat/lng (not latitude/longitude) and
+  // radiusM as a number. Accept both spellings so live clinics map.
   factory Clinic.fromJson(Map<String, dynamic> json) => Clinic(
         id: json['id'] as String? ?? '',
         name: json['name'] as String? ?? '',
         address: json['address'] as String? ?? '',
-        latitude: (json['latitude'] as num?)?.toDouble() ?? 0,
-        longitude: (json['longitude'] as num?)?.toDouble() ?? 0,
-        radiusM: json['radiusM'] as int? ?? 40,
+        latitude: (json['latitude'] as num? ?? json['lat'] as num?)?.toDouble() ?? 0,
+        longitude: (json['longitude'] as num? ?? json['lng'] as num?)?.toDouble() ?? 0,
+        radiusM: (json['radiusM'] as num?)?.toInt() ?? 40,
         workingDays: json['workingDays'] as String? ?? 'Mon-Sat',
         visitingHours: json['visitingHours'] as String? ?? '09:00-18:00',
       );
@@ -250,12 +281,18 @@ class GpsReading {
   final DateTime timestampUtc;
   final bool mockLocation;
 
+  // Step 4 fix: the live API's GPS shape is {lat, lng, accuracy, timestamp,
+  // mock} (see CONTRACT.md). The old keys (latitude/longitude/accuracyM/
+  // timestampUtc/mockLocation) were silently ignored server-side — geofence,
+  // accuracy and mock checks all passed vacuously for mobile-originated
+  // readings, and /attendance/start-day, /visits/start and
+  // /clinics/requests rejected the payloads outright (readings required).
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'latitude': latitude,
-        'longitude': longitude,
-        'accuracyM': accuracyM,
-        'timestampUtc': timestampUtc.toIso8601String(),
-        'mockLocation': mockLocation,
+        'lat': latitude,
+        'lng': longitude,
+        'accuracy': accuracyM,
+        'timestamp': timestampUtc.toIso8601String(),
+        'mock': mockLocation,
       };
 }
 
@@ -284,7 +321,9 @@ class Dcr {
         'productsDiscussed': productsDiscussed,
         'samplesGiven': samplesGiven,
         'doctorFeedback': doctorFeedback,
-        'nextFollowUp': nextFollowUp,
+        // Step 4 fix: the API field is nextFollowUpDate (live + sync); the
+        // old nextFollowUp key was silently dropped server-side.
+        'nextFollowUpDate': nextFollowUp,
         'outcome': outcome,
       };
 }

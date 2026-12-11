@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { decideClinic, getClinicRequests, getClinics, getDoctors } from '../api/service';
+import { googleMapsApiKey, initClinicMap, loadGoogleMaps } from '../api/maps';
 import { EmptyState, ErrorState, LoadingSkeleton, PageHeader, StatusChip, Toast } from '../components/ui';
 import type { Clinic, ClinicRequest, Doctor } from '../types';
 
@@ -14,6 +15,22 @@ export default function DoctorsClinics(): JSX.Element {
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
   const [selectedClinic, setSelectedClinic] = useState<Clinic | null>(null);
+  const [liveMap, setLiveMap] = useState(false);
+  const mapRef = useRef<HTMLDivElement | null>(null);
+  const mapsKey = googleMapsApiKey();
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!selectedClinic || !mapsKey) { setLiveMap(false); return; }
+    void loadGoogleMaps().then((ok) => { if (!cancelled) setLiveMap(ok); });
+    return () => { cancelled = true; };
+  }, [selectedClinic, mapsKey]);
+
+  useEffect(() => {
+    if (liveMap && selectedClinic && mapRef.current) {
+      initClinicMap(mapRef.current, { lat: selectedClinic.lat, lng: selectedClinic.lng, name: selectedClinic.name, radiusM: selectedClinic.radiusM });
+    }
+  }, [liveMap, selectedClinic]);
 
   const load = async () => {
     setLoading(true); setError('');
@@ -89,18 +106,23 @@ export default function DoctorsClinics(): JSX.Element {
           <div className="card">
             <h3>{selectedClinic ? selectedClinic.name : 'Clinic pin'}</h3>
             <p className="sub">{selectedClinic ? `${selectedClinic.lat.toFixed(4)}, ${selectedClinic.lng.toFixed(4)} · Geofence radius ${selectedClinic.radiusM} m` : 'Pick a clinic on the left to preview its pinned location.'}</p>
-            <div className="map-placeholder" role="img" aria-label={selectedClinic ? `Map placeholder showing the pinned location of ${selectedClinic.name} with a ${selectedClinic.radiusM} metre geofence circle` : 'Map placeholder'}>
-              {selectedClinic ? (
-                <>
-                  <div className="map-radius" />
-                  <div className="map-pin"><div className="pin" /><div className="pin-label">{selectedClinic.name}</div></div>
-                  <div className="map-caption">Geofence {selectedClinic.radiusM} m · {selectedClinic.visitingHours}</div>
-                </>
-              ) : <div className="map-caption">No clinic selected</div>}
-            </div>
+            {liveMap && selectedClinic ? (
+              <div ref={mapRef} className="map-live" role="img" aria-label={`Live map showing the pinned location of ${selectedClinic.name} with a ${selectedClinic.radiusM} metre geofence circle`} />
+            ) : (
+              <div className="map-placeholder" role="img" aria-label={selectedClinic ? `Map placeholder showing the pinned location of ${selectedClinic.name} with a ${selectedClinic.radiusM} metre geofence circle` : 'Map placeholder'}>
+                {selectedClinic ? (
+                  <>
+                    <div className="map-radius" />
+                    <div className="map-pin"><div className="pin" /><div className="pin-label">{selectedClinic.name}</div></div>
+                    <div className="map-caption">Geofence {selectedClinic.radiusM} m · {selectedClinic.visitingHours}</div>
+                  </>
+                ) : <div className="map-caption">No clinic selected</div>}
+              </div>
+            )}
             <p style={{ fontSize: 12, color: 'var(--muted)', margin: '12px 0 0' }}>
-              Map placeholder — the live map provider is connected at deployment. Pins are captured on the phone
-              from several GPS readings over ~15 seconds (best reading kept) with a time- and location-stamped signboard photo.
+              {liveMap && selectedClinic
+                ? `Live Google Map — pin and ${selectedClinic.radiusM} m geofence for ${selectedClinic.name}. Pins are captured on the phone from several GPS readings over ~15 seconds (best reading kept) with a time- and location-stamped signboard photo.`
+                : 'Map placeholder — set VITE_GOOGLE_MAPS_API_KEY in web/.env to show the live map (see STEP5-REPORT.md). Pins are captured on the phone from several GPS readings over ~15 seconds (best reading kept) with a time- and location-stamped signboard photo.'}
             </p>
           </div>
         </div>

@@ -56,16 +56,29 @@ Future<SyncResult> runSyncStep({
   final List<Map<String, dynamic>> visits = <Map<String, dynamic>>[];
   final List<Map<String, dynamic>> dcrs = <Map<String, dynamic>>[];
   final List<Map<String, dynamic>> tracking = <Map<String, dynamic>>[];
+  final List<Map<String, dynamic>> reviewRequests = <Map<String, dynamic>>[];
+  final List<OutboxItem> clinicRequests = <OutboxItem>[];
   for (final OutboxItem item in pending) {
     switch (item.kind) {
       case 'attendance':
         attendance.add(item.payload);
       case 'visit':
-        visits.add(item.payload);
+        // Step 6: planned-visit Request Reviews are not visit records —
+        // they carry no clinicId/times/readings, so POST /sync would
+        // reject them as 'Clinic not found' forever. They go through
+        // POST /visits/planned-review instead (same pattern as
+        // clinic_request below).
+        if (item.payload['type'] == 'request-review') {
+          reviewRequests.add(item.payload);
+        } else {
+          visits.add(item.payload);
+        }
       case 'dcr':
         dcrs.add(item.payload);
       case 'tracking':
         tracking.add(item.payload);
+      case 'clinic_request':
+        clinicRequests.add(item);
     }
   }
   final Map<String, String> verdicts = await api.syncBatch(
@@ -74,6 +87,45 @@ Future<SyncResult> runSyncStep({
     dcrs: dcrs,
     tracking: tracking,
   );
+  // Planned-visit Request Reviews go through POST /visits/planned-review,
+  // which creates the FLAGGED review record (never Verified). A 'flagged'
+  // verdict means the record reached the server, so it counts as synced.
+  for (final Map<String, dynamic> p in reviewRequests) {
+    try {
+      await api.requestPlannedReview(
+        doctorId: p['doctorId'] as String? ?? '',
+        clinicId: p['clinicId'] as String?,
+        planEntryId: p['planEntryId'] as String?,
+        reason: p['reason'] as String? ?? '',
+        clientId: p['clientId'] as String? ?? '',
+      );
+      verdicts[p['clientId'] as String? ?? ''] = 'flagged';
+    } catch (_) {
+      verdicts[p['clientId'] as String? ?? ''] = 'rejected';
+    }
+  }
+  // Clinic requests are not part of POST /sync — they go through the live
+  // POST /clinics/requests call (same call AppState uses when online), so
+  // a queued request gets a verdict instead of being marked failed forever.
+  for (final OutboxItem item in clinicRequests) {
+    try {
+      final Map<String, dynamic> p = item.payload;
+      await api.requestClinic(ClinicRequest(
+        clientId: item.clientId,
+        doctorName: p['doctorName'] as String? ?? '',
+        specialization: p['specialization'] as String? ?? '',
+        doctorClass: p['doctorClass'] as String? ?? '',
+        clinicName: p['clinicName'] as String? ?? '',
+        address: p['address'] as String? ?? '',
+        latitude: (p['latitude'] as num?)?.toDouble() ?? 0,
+        longitude: (p['longitude'] as num?)?.toDouble() ?? 0,
+        visitingHours: p['visitingHours'] as String? ?? '',
+      ));
+      verdicts[item.clientId] = 'accepted';
+    } catch (_) {
+      verdicts[item.clientId] = 'rejected';
+    }
+  }
   int synced = 0;
   int failed = 0;
   for (final OutboxItem item in pending) {

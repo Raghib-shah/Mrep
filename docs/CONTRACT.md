@@ -53,7 +53,8 @@ GET  /tour-plans?employeeId=&month=2026-12  POST /tour-plans  PATCH /tour-plans/
 GET  /tour-plans/:id/entries  POST /tour-plans/:id/entries  PATCH /tour-plans/entries/:entryId  DELETE /tour-plans/entries/:entryId
 POST /attendance/start-day  POST /attendance/end-day  GET /attendance?employeeId=&from=&to=  GET /attendance/today
 POST /visits/start  POST /visits/:id/end  POST /visits/:id/dcr  GET /visits?employeeId=&from=&to=&status=  GET /visits/:id  POST /visits/:id/request-review  POST /visits/:id/review (approve/flag/reject, manager)
-POST /sync  (batch: { attendance: [], visits: [], dcrs: [], tracking: [] } -> per-record verdicts)
+POST /visits/planned-review  (Step 6, OPS-9: planned visit that could never start — body { doctorId, clinicId?, planEntryId?, reason, clientId? }; creates a FLAGGED review record, never Verified, idempotent by clientId; clinic resolved from the doctor's approved clinic when clinicId is omitted)
+POST /sync  (batch: { attendance: [], visits: [], dcrs: [], tracking: [] } -> per-record verdicts; a visits item with type 'request-review' is routed to the planned-review record instead of the normal visit path)
 POST /tracking/batch  GET /tracking/gaps?employeeId=
 GET  /reports/attendance  GET /reports/plan-compliance  GET /reports/visits  GET /reports/flagged
 GET  /dashboard/today  GET /dashboard/approvals  GET /dashboard/team-performance

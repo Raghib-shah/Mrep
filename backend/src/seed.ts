@@ -9,6 +9,8 @@ import { Store } from './store/store';
 import { AuthService } from './auth/auth.service';
 import { PolicyService } from './policy/policy.service';
 import { VerificationService } from './verification/verification.service';
+import { loadEnvFiles } from './store/pg-env';
+import { PgStore } from './store/pg-store';
 import type { Clinic, Doctor, TourPlan, TourPlanEntry, User, Visit } from './store/types';
 
 /** Seed the given store. Returns true when the demo data was created,
@@ -69,15 +71,22 @@ export async function seedStore(store: Store, auth: AuthService, policy: PolicyS
     }
   }
   // History: 2 Verified + 1 Flagged visits (judged by the real engine)
+  // NOTE (Step 2 fix): the seed used to pass deviceTime=start while
+  // serverTime=end, so the 10/12-minute "good" visits were FLAGGED for
+  // CLOCK_DRIFT (> 5 min) and the seed never actually produced the
+  // 2 Verified + 1 Flagged history its own log claimed. A historical
+  // record's device clock agreed with the server at the time it was
+  // made, so deviceTime must equal serverTime here.
+  const seededVisits: Visit[] = [];
   const { settings, version } = policy.effective(company.id);
   const mkVisit = (mr: User, doc: Doctor, clinic: Clinic, start: string, end: string, lat: number, lng: number, acc: number, mock: boolean, reason: string | null): Visit => {
     const readings = [{ lat, lng, accuracy: acc, mock, timestamp: start }];
     const v: Visit = { id: store.id(), companyId: company.id, employeeId: mr.id, doctorId: doc.id, clinicId: clinic.id, planEntryId: null, clientId: null, status: 'PROVISIONAL', verdict: 'PROVISIONAL', reasons: [], startTime: start, endTime: end, deviceStartTime: start, deviceEndTime: end, readings, endReadings: readings, policyVersion: version, serverTime: end, outsideDutyReason: reason, reviewRequested: false, createdAt: end, updatedAt: end };
-    const r = verify.verify({ readings, endReadings: readings, clinicLat: clinic.lat, clinicLng: clinic.lng, clinicRadiusM: clinic.radiusM, startTime: start, endTime: end, deviceTime: start, serverTime: end, policy: settings, policyVersion: version, deviceApproved: true, deviceAttested: true, isDuplicate: false, previousPoint: null, outsideDuty: false, outsideDutyReason: reason });
+    const r = verify.verify({ readings, endReadings: readings, clinicLat: clinic.lat, clinicLng: clinic.lng, clinicRadiusM: clinic.radiusM, startTime: start, endTime: end, deviceTime: end, serverTime: end, policy: settings, policyVersion: version, deviceApproved: true, deviceAttested: true, isDuplicate: false, previousPoint: null, outsideDuty: false, outsideDutyReason: reason });
     v.verdict = r.verdict === 'VERIFIED' ? 'VERIFIED' : r.verdict === 'REJECTED' ? 'REJECTED' : 'FLAGGED';
     v.status = v.verdict; v.reasons = r.reasons; v.distanceM = r.distanceM; v.accuracyM = r.accuracyM; v.durationMinutes = r.durationMinutes;
     v.dcr = { summary: 'Discussed new product range and collected feedback.', productsDiscussed: ['Product A'], outcome: 'Positive', submittedAt: end };
-    store.visits.set(v.id, v); return v;
+    store.visits.set(v.id, v); seededVisits.push(v); return v;
   };
   mkVisit(ali, doctors[0], clinics[0], '2026-12-01T09:35:00Z', '2026-12-01T09:45:00Z', 24.81305, 67.03505, 12, false, null);
   mkVisit(sara, doctors[2], clinics[2], '2026-12-02T09:40:00Z', '2026-12-02T09:52:00Z', 24.92005, 67.08005, 15, false, null);
@@ -85,7 +94,9 @@ export async function seedStore(store: Store, auth: AuthService, policy: PolicyS
   mkVisit(bilal, doctors[4], clinics[4], '2026-12-03T10:00:00Z', '2026-12-03T10:03:00Z', 24.86005, 67.01005, 10, false, null);
   store.attendance.set(store.id(), { id: store.id(), companyId: company.id, employeeId: ali.id, date: '2026-12-01', clientId: null, startTime: '2026-12-01T09:30:00Z', endTime: '2026-12-01T18:00:00Z', startLat: 24.813, startLng: 67.035, endLat: 24.813, endLng: 67.035, late: false, earlyDeparture: false, autoClosed: false, status: 'CLOSED', policyVersion: version, deviceTime: '2026-12-01T09:30:00Z', serverTime: '2026-12-01T18:00:00Z', createdAt: store.now() });
   console.log('Seed complete.');
-  console.log('Company: Nova Pharma (Pvt) Ltd (GROWTH, limit 50) — doctors: 6, clinics: 6, tour plans: 3 (Dec 2026), visits: 2 Verified + 1 Flagged.');
+  const verifiedCount = seededVisits.filter((v) => v.verdict === 'VERIFIED').length;
+  const flaggedCount = seededVisits.filter((v) => v.verdict === 'FLAGGED').length;
+  console.log(`Company: Nova Pharma (Pvt) Ltd (GROWTH, limit 50) — doctors: 6, clinics: 6, tour plans: 3 (Dec 2026), visits: ${verifiedCount} Verified + ${flaggedCount} Flagged.`);
   console.log('Demo logins (DEMO ONLY — force-change on first login in real use):');
   console.log('  super.admin / Super@123 | admin.nova / Admin@123 | asm.ahmed / Asm@123');
   console.log('  mr.ali / Mr@123 | mr.sara / Mr@123 | mr.bilal / Mr@123');
@@ -94,8 +105,16 @@ export async function seedStore(store: Store, auth: AuthService, policy: PolicyS
 }
 
 async function main(): Promise<void> {
+  loadEnvFiles();
   const app = await NestFactory.createApplicationContext(AppModule, { logger: false });
-  await seedStore(app.get(Store), app.get(AuthService), app.get(PolicyService), app.get(VerificationService));
+  const store = app.get(Store);
+  await seedStore(store, app.get(AuthService), app.get(PolicyService), app.get(VerificationService));
+  if (store instanceof PgStore) {
+    await store.flush();
+    await store.close();
+  }
   await app.close();
 }
-void main();
+// Only auto-run when executed directly (`npm run seed`); importing
+// seedStore from tests must NOT boot a second app context.
+if (require.main === module) void main();

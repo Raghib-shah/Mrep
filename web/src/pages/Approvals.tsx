@@ -35,7 +35,7 @@ export default function Approvals(): JSX.Element {
       <PageHeader title="Approvals queue" sub="Everything waiting for a manager or Head Office decision. You can never approve your own request, device or exit." />
       {error ? <ErrorState message={error} onRetry={() => void load()} /> : null}
       <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
-        {['All', 'Joiner', 'Device', 'Clinic pinning', 'Exit', 'Extended duty'].map((k) => (
+        {['All', 'Joiner', 'Device', 'Clinic pinning', 'Visit review', 'Exit', 'Extended duty'].map((k) => (
           <button key={k} type="button" className={`btn btn-sm ${kindFilter === k ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setKindFilter(k)}>{k}</button>
         ))}
         <span style={{ fontSize: 13, color: 'var(--muted)', marginLeft: 'auto', alignSelf: 'center' }}>{pending.length} pending</span>

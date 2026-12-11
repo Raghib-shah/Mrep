@@ -30,7 +30,7 @@ export class VisitsController {
     const outsideDuty = !this.policy.isWithinDutyWindow(settings, v.startTime);
     return this.verify.verify({
       readings, endReadings, clinicLat: clinic.lat, clinicLng: clinic.lng, clinicRadiusM: clinic.radiusM,
-      startTime: v.startTime, endTime: v.endTime ?? v.startTime, deviceTime: v.deviceStartTime ?? v.startTime, serverTime,
+      startTime: v.startTime, endTime: v.endTime ?? v.startTime, deviceTime: v.deviceEndTime ?? v.deviceStartTime ?? v.startTime, serverTime,
       policy: settings, policyVersion: version, deviceApproved: dev.approved, deviceAttested: dev.attested,
       isDuplicate, previousPoint: prevPoint, outsideDuty, outsideDutyReason: v.outsideDutyReason,
       isOffline: v.status === 'PROVISIONAL', fromReplacedDevice: false,
@@ -62,6 +62,40 @@ export class VisitsController {
     this.store.audit(u.companyId, u.id, u.role, 'VISIT_STARTED', 'Visit', v.id);
     if (b.clientId) this.store.idempotency.set(`${u.id}:visit-start:${String(b.clientId)}`, v);
     return v;
+  }
+  /** Step 6: planned-visit Request Review (OPS-9) as a first-class record.
+   *  A planned visit that could never start has no visit id and no readings,
+   *  so POST /visits/:id/request-review (404 on a local UUID) and POST /sync
+   *  (REJECTED: Clinic not found) could never record it. This creates the
+   *  FLAGGED review record directly — never Verified — idempotent by clientId.
+   *  Shared by the live endpoint below and POST /sync. */
+  createPlannedReview(u: User, b: Record<string, unknown>) {
+    requireFields(b, ['doctorId', 'reason']);
+    if (!u.companyId) throw badRequest('No company');
+    const clientId = String(b.clientId ?? '');
+    if (clientId) {
+      const existing = this.store.idempotency.get(`${u.id}:planned-review:${clientId}`);
+      if (existing) return existing;
+    }
+    const doctor = this.store.doctors.get(String(b.doctorId));
+    if (!doctor || doctor.companyId !== u.companyId) throw badRequest('Doctor not found');
+    let clinic = b.clinicId ? this.store.clinics.get(String(b.clinicId)) : undefined;
+    if (clinic && clinic.companyId !== u.companyId) throw badRequest('Clinic not found');
+    if (!clinic) {
+      clinic = [...this.store.clinics.values()].find(c => c.doctorId === doctor.id && c.companyId === u.companyId && c.status === 'APPROVED');
+    }
+    if (!clinic) throw badRequest('Clinic not found');
+    const serverTime = this.store.now();
+    const { version } = this.policy.effective(u.companyId);
+    const v: Visit = { id: this.store.id(), companyId: u.companyId, employeeId: u.id, doctorId: doctor.id, clinicId: clinic.id, planEntryId: b.planEntryId ? String(b.planEntryId) : null, clientId: clientId || null, status: 'FLAGGED', verdict: 'FLAGGED', reasons: [`REVIEW_REQUESTED: ${String(b.reason)}`], startTime: serverTime, deviceStartTime: serverTime, readings: [], endReadings: [], policyVersion: version, serverTime, reviewRequested: true, reviewNote: String(b.reason), createdAt: serverTime, updatedAt: serverTime };
+    this.store.visits.set(v.id, v);
+    this.store.audit(u.companyId, u.id, u.role, 'VISIT_REVIEW_REQUESTED', 'Visit', v.id);
+    this.notifications.notifyManagers(u.companyId, u.id, 'Visit review requested', `${u.name} requested review for ${doctor.name}: ${String(b.reason)}`, 'VISIT_REVIEW');
+    if (clientId) this.store.idempotency.set(`${u.id}:planned-review:${clientId}`, v);
+    return v;
+  }
+  @Post('planned-review') plannedReview(@CurrentUser() u: User, @Body() b: Record<string, unknown>) {
+    return this.createPlannedReview(u, b);
   }
   @Post(':id/end') end(@CurrentUser() u: User, @Param('id') id: string, @Body() b: Record<string, unknown>) {
     const v = this.store.visits.get(id); if (!v) throw notFound('Visit not found');

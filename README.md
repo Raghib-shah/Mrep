@@ -97,14 +97,17 @@ m-rep/
 
 ## PostgreSQL status (read this)
 
-The API is written against the real schema in `backend/migrations/`
-(PostgreSQL 16 + PostGIS, RLS on every tenant table). On this build
-machine there is no Docker/PostgreSQL, so dev and tests run on an
-in-memory `Store` with the exact same entity shapes; `npm test` passes
-without a database. **Before production:** apply the migrations to
-PostgreSQL and swap the store for a Postgres adapter (the service layer
-depends only on the store's shape, never on SQL). Data in dev is lost
-on restart. See `QUALITY.md` for the full, honest verification status.
+Live PostgreSQL 16 + PostGIS is running locally (Step 1) and the backend
+now uses it (Step 2): `src/store/pg-store.ts` (`PgStore`) persists the
+full state to `mrep_dev` and loads it back on startup. The server uses
+Postgres automatically when `DATABASE_URL` is set (built from
+`../../.env.local` — see `backend/.env.example`); without it, it falls
+back to the in-memory `Store`. `npm test` runs 39 tests: 32 in-memory
+plus 7 live-Postgres adapter tests (`npm run test:pg`). RLS is enforced
+per DB session (`SET LOCAL app.current_company_id`); Super Admin /
+platform rows go through a separate privileged `mrep_platform`
+connection. Reset the dev DB with `backend/scripts/reset-dev-db.sh --yes`.
+See `STEP2-REPORT.md` for the adapter design, test results and limits.
 
 ## API
 

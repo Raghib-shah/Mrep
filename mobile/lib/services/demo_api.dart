@@ -140,6 +140,7 @@ class DemoApiClient implements ApiClient {
   Future<Visit> startVisit({
     required String clientId,
     required String doctorId,
+    required String clinicId,
     required List<GpsReading> readings,
     required String signature,
     String? outsidePlanReason,
@@ -256,6 +257,34 @@ class DemoApiClient implements ApiClient {
         reasons: <String>[..._visits[index].reasons, 'Review requested: $reason'],
       );
     }
+  }
+
+  @override
+  Future<void> requestPlannedReview({
+    required String doctorId,
+    String? clinicId,
+    String? planEntryId,
+    required String reason,
+    required String clientId,
+  }) async {
+    // Demo server: record the planned review as a flagged visit, like the
+    // live endpoint does — never Verified.
+    _visits.insert(
+      0,
+      Visit(
+        id: clientId,
+        clientId: clientId,
+        doctor: SeedData.doctors().firstWhere(
+          (Doctor d) => d.id == doctorId,
+          orElse: () => SeedData.doctors().first,
+        ),
+        startedAtUtc: DateTime.now().toUtc(),
+        endedAtUtc: DateTime.now().toUtc(),
+        status: VisitStatus.flagged,
+        reasons: <String>['Review requested: $reason'],
+        syncState: SyncState.saved,
+      ),
+    );
   }
 
   @override

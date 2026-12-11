@@ -39,7 +39,7 @@ class StatusChip extends StatelessWidget {
         color: bg,
         borderRadius: BorderRadius.circular(999),
         border: status == VisitStatus.missed
-            ? const BorderSide(color: AppTheme.danger)
+            ? Border.all(color: AppTheme.danger)
             : null,
       ),
       child: Text(

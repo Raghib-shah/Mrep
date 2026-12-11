@@ -160,6 +160,70 @@ void main() {
       );
     });
 
+    test('live verdict vocabulary counts as synced, not failed (Step 4)', () async {
+      // HttpApiClient maps POST /sync `results` to lowercase verdicts
+      // (verified / duplicate_ignored / ignored_outside_duty / accepted).
+      // Only 'rejected' (or a missing verdict) is a failure; a server
+      // verdict — even FLAGGED — means the record reached the server.
+      final List<OutboxItem> pending = <OutboxItem>[
+        const OutboxItem(clientId: 'v-1', kind: 'visit', payload: <String, dynamic>{'clientId': 'v-1'}),
+        const OutboxItem(clientId: 'a-1', kind: 'attendance', payload: <String, dynamic>{'clientId': 'a-1'}),
+        const OutboxItem(clientId: 't-1', kind: 'tracking', payload: <String, dynamic>{'clientId': 't-1'}),
+      ];
+      final _LiveVocabularyFakeApi api = _LiveVocabularyFakeApi();
+      final SyncResult result = await runSyncStep(pending: pending, api: api);
+      expect(result.syncedCount, 3);
+      expect(result.failedCount, 0);
+    });
+
+    test('planned-visit request-review outbox rows go via planned-review, not /sync (Step 6)', () async {
+      final List<OutboxItem> pending = <OutboxItem>[
+        const OutboxItem(
+          clientId: 'review-1',
+          kind: 'visit',
+          payload: <String, dynamic>{
+            'clientId': 'review-1',
+            'type': 'request-review',
+            'doctorId': 'doc-1',
+            'clinicId': 'clinic-1',
+            'planEntryId': 'entry-1',
+            'reason': 'Clinic was closed',
+          },
+        ),
+      ];
+      final _PlannedReviewFakeApi api = _PlannedReviewFakeApi();
+      final SyncResult result = await runSyncStep(pending: pending, api: api);
+      expect(result.syncedCount, 1);
+      expect(result.failedCount, 0);
+      expect(api.plannedReviews, contains('review-1'));
+      expect(api.syncBatchVisits, isEmpty); // never sent to POST /sync as a visit
+    });
+
+    test('clinic_request outbox rows are sent via requestClinic, not dropped', () async {
+      final List<OutboxItem> pending = <OutboxItem>[
+        const OutboxItem(
+          clientId: 'clinic-1',
+          kind: 'clinic_request',
+          payload: <String, dynamic>{
+            'clientId': 'clinic-1',
+            'doctorName': 'Dr Test',
+            'specialization': 'Cardiology',
+            'doctorClass': 'A',
+            'clinicName': 'Test Clinic',
+            'address': '1 Test St',
+            'latitude': 24.86,
+            'longitude': 67.0,
+            'visitingHours': '09:00-13:00',
+          },
+        ),
+      ];
+      final _ClinicFakeApi api = _ClinicFakeApi();
+      final SyncResult result = await runSyncStep(pending: pending, api: api);
+      expect(result.syncedCount, 1);
+      expect(result.failedCount, 0);
+      expect(api.clinicRequests, contains('clinic-1'));
+    });
+
     test('server verdict never auto-verifies locally without a verdict', () {
       expect(
         statusFromVerdict('accepted', VisitStatus.provisional),
@@ -200,6 +264,47 @@ void main() {
   });
 }
 
+class _PlannedReviewFakeApi extends FakeApi {
+  final List<String> plannedReviews = <String>[];
+
+  @override
+  Future<void> requestPlannedReview({
+    required String doctorId,
+    String? clinicId,
+    String? planEntryId,
+    required String reason,
+    required String clientId,
+  }) async {
+    plannedReviews.add(clientId);
+  }
+}
+
+class _ClinicFakeApi extends FakeApi {
+  final List<String> clinicRequests = <String>[];
+
+  @override
+  Future<ClinicRequest> requestClinic(ClinicRequest request) async {
+    clinicRequests.add(request.clientId);
+    return request;
+  }
+}
+
+/// Fake returning the live POST /sync verdict vocabulary (Step 4).
+class _LiveVocabularyFakeApi extends _FakeApiBase {
+  @override
+  Future<Map<String, String>> syncBatch({
+    required List<Map<String, dynamic>> attendance,
+    required List<Map<String, dynamic>> visits,
+    required List<Map<String, dynamic>> dcrs,
+    required List<Map<String, dynamic>> tracking,
+  }) async =>
+      <String, String>{
+        'v-1': 'verified',
+        'a-1': 'duplicate_ignored',
+        't-1': 'ignored_outside_duty',
+      };
+}
+
 /// Minimal fake ApiClient for sync tests — only syncBatch is exercised.
 abstract class _FakeApiBase implements ApiClient {
   @override
@@ -227,7 +332,7 @@ abstract class _FakeApiBase implements ApiClient {
   Future<AttendanceDay> endDay({required String clientId, required GpsReading reading, required String signature}) =>
       throw UnimplementedError();
   @override
-  Future<Visit> startVisit({required String clientId, required String doctorId, required List<GpsReading> readings, required String signature, String? outsidePlanReason}) =>
+  Future<Visit> startVisit({required String clientId, required String doctorId, required String clinicId, required List<GpsReading> readings, required String signature, String? outsidePlanReason}) =>
       throw UnimplementedError();
   @override
   Future<Visit> endVisit({required String visitId, required String clientId, required List<GpsReading> readings, required String signature}) =>
@@ -240,6 +345,9 @@ abstract class _FakeApiBase implements ApiClient {
   Future<void> requestVisitReview({required String visitId, required String reason}) =>
       throw UnimplementedError();
   @override
+  Future<void> requestPlannedReview({required String doctorId, String? clinicId, String? planEntryId, required String reason, required String clientId}) =>
+      throw UnimplementedError();
+  @override
   Future<Map<String, String>> syncBatch({required List<Map<String, dynamic>> attendance, required List<Map<String, dynamic>> visits, required List<Map<String, dynamic>> dcrs, required List<Map<String, dynamic>> tracking}) =>
       throw UnimplementedError();
   @override
@@ -249,6 +357,7 @@ abstract class _FakeApiBase implements ApiClient {
 class FakeApi extends _FakeApiBase {
   int callCount = 0;
   final List<String> seenClientIds = <String>[];
+  final List<String> syncBatchVisits = <String>[];
 
   @override
   Future<Map<String, String>> syncBatch({
@@ -258,6 +367,7 @@ class FakeApi extends _FakeApiBase {
     required List<Map<String, dynamic>> tracking,
   }) async {
     callCount++;
+    syncBatchVisits.addAll(visits.map((Map<String, dynamic> r) => r['clientId'] as String? ?? ''));
     final Map<String, String> verdicts = <String, String>{};
     for (final Map<String, dynamic> r in <Map<String, dynamic>>[...attendance, ...visits, ...dcrs]) {
       final String id = r['clientId'] as String? ?? '';

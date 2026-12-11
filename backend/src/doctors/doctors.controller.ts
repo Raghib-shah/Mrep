@@ -66,6 +66,14 @@ export class DoctorsController {
     this.store.audit(u.companyId, u.id, u.role, 'CLINIC_CREATED', 'Clinic', c.id);
     return c;
   }
+  // NOTE (Step 4 fix): this static route MUST be declared before
+  // @Get('clinics/:id') — otherwise 'requests' matches :id and the list
+  // 404s with 'Clinic not found'.
+  @Get('clinics/requests') listPinRequests(@CurrentUser() u: User, @Query() q: Record<string, unknown>) {
+    const all = [...this.store.clinicRequests.values()].filter(r => this.scope.sameCompany(u, r.companyId) && (u.role === 'MR' ? r.requestedBy === u.id : true));
+    const f = q.status ? all.filter(r => r.status === String(q.status)) : all;
+    return paginate(f, parsePage(q).page, parsePage(q).limit);
+  }
   @Get('clinics/:id') getClinic(@CurrentUser() u: User, @Param('id') id: string) {
     const c = this.store.clinics.get(id); if (!c) throw notFound('Clinic not found');
     this.scope.requireSameCompany(u, c.companyId); return c;
@@ -93,11 +101,6 @@ export class DoctorsController {
     this.store.audit(u.companyId, u.id, u.role, 'CLINIC_PIN_REQUESTED', 'ClinicRequest', r.id);
     this.notifications.notifyManagers(u.companyId, u.id, 'Clinic pinning request', `${u.name} pinned ${r.clinicName} for ${r.doctorName}.`, 'CLINIC_PIN');
     return r;
-  }
-  @Get('clinics/requests') listPinRequests(@CurrentUser() u: User, @Query() q: Record<string, unknown>) {
-    const all = [...this.store.clinicRequests.values()].filter(r => this.scope.sameCompany(u, r.companyId) && (u.role === 'MR' ? r.requestedBy === u.id : true));
-    const f = q.status ? all.filter(r => r.status === String(q.status)) : all;
-    return paginate(f, parsePage(q).page, parsePage(q).limit);
   }
   @Post('clinics/requests/:id/approve') @Roles('COMPANY_ADMIN', 'MD', 'GM', 'RSM', 'ASM') approvePin(@CurrentUser() u: User, @Param('id') id: string, @Body() b: Record<string, unknown>) {
     const r = this.store.clinicRequests.get(id); if (!r) throw notFound('Clinic request not found');

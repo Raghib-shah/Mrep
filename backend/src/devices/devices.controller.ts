@@ -1,43 +1,56 @@
-import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, UseGuards, Inject } from '@nestjs/common';
 import { Store } from '../store/store';
 import { JwtAuthGuard, Roles, RolesGuard } from '../common/guards';
 import { CurrentUser } from '../common/auth-context';
 import { badRequest, conflict, deviceNotApproved, forbidden, notFound, paginate, parsePage, requireFields } from '../common/errors';
 import { ScopeService } from '../common/scope';
-import { StubAttestationService } from '../notifications/providers';
+import type { AttestationProvider } from '../notifications/providers';
+import { ATTESTATION_PROVIDER } from '../providers/factory';
 import { NotificationsService } from '../notifications/notifications.service';
 import type { Device, User } from '../store/types';
 
 @Controller('devices')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class DevicesController {
-  constructor(private store: Store, private scope: ScopeService, private attest: StubAttestationService, private notifications: NotificationsService) {}
+  constructor(private store: Store, private scope: ScopeService, @Inject(ATTESTATION_PROVIDER) private attest: AttestationProvider, private notifications: NotificationsService) {}
 
   /** DEV-1/DEV-5: register (or replace) a device. One user = one active device. */
   @Post('register') async register(@CurrentUser() u: User, @Body() b: Record<string, unknown>) {
     requireFields(b, ['publicKey', 'platform']);
+    // Step 6: a company-less user (e.g. Super Admin) has no company to bind
+    // the device to. Previously the code stored companyId '' — an invalid
+    // UUID that made the Postgres flush fail and silently dropped the row.
+    // Field devices belong to company employees only; reject early.
+    const companyId = u.companyId;
+    if (!companyId) throw badRequest('No company: only company employees can register a field device');
     const platform = String(b.platform);
     if (!['android', 'ios'].includes(platform)) throw badRequest("platform must be 'android' or 'ios'");
     const attestation = await this.attest.verify(platform as 'android' | 'ios', String(b.attestationToken ?? ''));
-    if (!attestation.passed) throw badRequest('Device attestation failed. Use a genuine, untampered device (stub attestation: token must be "stub-valid").');
+    if (!attestation.passed) throw badRequest(`Device attestation failed. Use a genuine, untampered device. (${attestation.detail})`);
     const existing = [...this.store.devices.values()].find(d => d.userId === u.id && (d.status === 'APPROVED' || d.status === 'PENDING'));
     if (existing && existing.status === 'APPROVED') {
       // Replacement flow (DEV-5): new request goes to direct superior; old stays until approved.
-      const req: Device = { id: this.store.id(), companyId: u.companyId ?? '', userId: u.id, publicKey: String(b.publicKey), model: b.model ? String(b.model) : undefined, os: platform, osVersion: b.osVersion ? String(b.osVersion) : undefined, platform: platform as 'android' | 'ios', status: 'PENDING', attestation: { provider: attestation.provider, passed: true, detail: attestation.detail, checkedAt: this.store.now() }, autoRecoveries30d: 0, createdAt: this.store.now(), updatedAt: this.store.now() };
+      const req: Device = { id: this.store.id(), companyId, userId: u.id, publicKey: String(b.publicKey), model: b.model ? String(b.model) : undefined, os: platform, osVersion: b.osVersion ? String(b.osVersion) : undefined, platform: platform as 'android' | 'ios', status: 'PENDING', attestation: { provider: attestation.provider, passed: true, detail: attestation.detail, checkedAt: this.store.now() }, autoRecoveries30d: 0, createdAt: this.store.now(), updatedAt: this.store.now() };
       this.store.devices.set(req.id, req);
-      this.store.audit(u.companyId, u.id, u.role, 'DEVICE_REPLACE_REQUESTED', 'Device', req.id);
+      this.store.audit(companyId, u.id, u.role, 'DEVICE_REPLACE_REQUESTED', 'Device', req.id);
       return { ...req, note: 'Replacement requested. Your old device stays active until your manager approves the new one.' };
     }
     if (existing && existing.status === 'PENDING') throw conflict('A device registration is already pending approval');
-    const d: Device = { id: this.store.id(), companyId: u.companyId ?? '', userId: u.id, publicKey: String(b.publicKey), model: b.model ? String(b.model) : undefined, os: platform, osVersion: b.osVersion ? String(b.osVersion) : undefined, platform: platform as 'android' | 'ios', status: 'PENDING', attestation: { provider: attestation.provider, passed: true, detail: attestation.detail, checkedAt: this.store.now() }, autoRecoveries30d: 0, createdAt: this.store.now(), updatedAt: this.store.now() };
+    const d: Device = { id: this.store.id(), companyId, userId: u.id, publicKey: String(b.publicKey), model: b.model ? String(b.model) : undefined, os: platform, osVersion: b.osVersion ? String(b.osVersion) : undefined, platform: platform as 'android' | 'ios', status: 'PENDING', attestation: { provider: attestation.provider, passed: true, detail: attestation.detail, checkedAt: this.store.now() }, autoRecoveries30d: 0, createdAt: this.store.now(), updatedAt: this.store.now() };
     this.store.devices.set(d.id, d);
     if (u.state === 'DEVICE_PENDING' || u.state === 'ACTIVATED') { /* stays DEVICE_PENDING until approval */ }
-    this.store.audit(u.companyId, u.id, u.role, 'DEVICE_REGISTERED', 'Device', d.id);
-    this.notifications.notifyManagers(u.companyId ?? '', u.id, 'New device pending approval', `${u.name} registered a ${platform} device (${d.model ?? 'unknown model'}).`, 'DEVICE');
+    this.store.audit(companyId, u.id, u.role, 'DEVICE_REGISTERED', 'Device', d.id);
+    this.notifications.notifyManagers(companyId, u.id, 'New device pending approval', `${u.name} registered a ${platform} device (${d.model ?? 'unknown model'}).`, 'DEVICE');
     return d;
   }
   @Get('pending') @Roles('COMPANY_ADMIN', 'MD', 'GM', 'RSM', 'ASM') pending(@CurrentUser() u: User, @Query() q: Record<string, unknown>) {
     const all = [...this.store.devices.values()].filter(d => d.status === 'PENDING' && this.scope.sameCompany(u, d.companyId));
+    return paginate(all, parsePage(q).page, parsePage(q).limit);
+  }
+  /** Step 4: company device list (the web Employees page needs device status
+   *  per employee; previously only /devices/pending and /devices/mine existed). */
+  @Get() @Roles('COMPANY_ADMIN', 'MD', 'GM', 'RSM', 'ASM', 'SUPER_ADMIN') list(@CurrentUser() u: User, @Query() q: Record<string, unknown>) {
+    const all = [...this.store.devices.values()].filter(d => this.scope.sameCompany(u, d.companyId));
     return paginate(all, parsePage(q).page, parsePage(q).limit);
   }
   @Get('mine') mine(@CurrentUser() u: User) {
