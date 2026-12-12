@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
-import { decideClinic, getClinicRequests, getClinics, getDoctors } from '../api/service';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { createClinic, createDoctor, decideClinic, getClinicRequests, getClinics, getDoctors, getEmployees } from '../api/service';
 import { googleMapsApiKey, initClinicMap, loadGoogleMaps } from '../api/maps';
-import { EmptyState, ErrorState, LoadingSkeleton, PageHeader, StatusChip, Toast } from '../components/ui';
+import { EmptyState, ErrorState, LoadingSkeleton, Modal, PageHeader, StatusChip, Toast } from '../components/ui';
 import type { Clinic, ClinicRequest, Doctor } from '../types';
 
 type Tab = 'doctors' | 'clinics' | 'queue';
@@ -16,6 +16,11 @@ export default function DoctorsClinics(): JSX.Element {
   const [toast, setToast] = useState('');
   const [selectedClinic, setSelectedClinic] = useState<Clinic | null>(null);
   const [liveMap, setLiveMap] = useState(false);
+  const [doctorOpen, setDoctorOpen] = useState(false);
+  const [clinicOpen, setClinicOpen] = useState(false);
+  const [mrs, setMrs] = useState<Array<{ id: string; name: string }>>([]);
+  const [doctorForm, setDoctorForm] = useState({ name: '', specialization: '', doctorClass: 'B', territory: '', assignedMrId: '' });
+  const [clinicForm, setClinicForm] = useState({ doctorId: '', name: '', address: '', lat: '', lng: '', radiusM: 40, visitingHours: '09:00 – 17:00' });
   const mapRef = useRef<HTMLDivElement | null>(null);
   const mapsKey = googleMapsApiKey();
 
@@ -37,12 +42,40 @@ export default function DoctorsClinics(): JSX.Element {
     try {
       const [d, c, q] = await Promise.all([getDoctors(), getClinics(), getClinicRequests()]);
       setDoctors(d); setClinics(c); setQueue(q);
+      try {
+        const employees = await getEmployees();
+        setMrs(employees.filter((e) => e.role === 'MR').map((e) => ({ id: e.id, name: e.name })));
+      } catch { /* MR picker stays empty */ }
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not load doctors and clinics.'); }
     finally { setLoading(false); }
   };
   useEffect(() => { void load(); }, []);
 
   const pending = queue.filter((q) => q.status === 'PENDING').length;
+  const submitDoctor = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      await createDoctor({ ...doctorForm, assignedMrId: doctorForm.assignedMrId || undefined });
+      setDoctorOpen(false);
+      setDoctorForm({ name: '', specialization: '', doctorClass: 'B', territory: '', assignedMrId: '' });
+      setToast('Doctor added. Add their clinic so visits can be planned there.');
+      await load(); setTimeout(() => setToast(''), 4000);
+    } catch (err) { setError(err instanceof Error ? err.message : 'Could not add doctor.'); }
+  };
+  const submitClinic = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      await createClinic({
+        doctorId: clinicForm.doctorId, name: clinicForm.name, address: clinicForm.address,
+        lat: Number(clinicForm.lat), lng: Number(clinicForm.lng),
+        radiusM: Number(clinicForm.radiusM) || 40, visitingHours: clinicForm.visitingHours,
+      });
+      setClinicOpen(false);
+      setClinicForm({ doctorId: '', name: '', address: '', lat: '', lng: '', radiusM: 40, visitingHours: '09:00 – 17:00' });
+      setToast('Clinic added with its geofence pin.');
+      await load(); setTimeout(() => setToast(''), 4000);
+    } catch (err) { setError(err instanceof Error ? err.message : 'Could not add clinic.'); }
+  };
   const act = async (id: string, approve: boolean) => {
     try {
       await decideClinic(id, approve);
@@ -54,7 +87,8 @@ export default function DoctorsClinics(): JSX.Element {
 
   return (
     <div>
-      <PageHeader title="Doctors & Clinics" sub="CRM records for doctors and their clinic locations. Only approved locations can enter a tour plan." />
+      <PageHeader title="Doctors & Clinics" sub="CRM records for doctors and their clinic locations. Only approved locations can enter a tour plan."
+        actions={<><button type="button" className="btn btn-secondary" onClick={() => setDoctorOpen(true)}>Add doctor</button><button type="button" className="btn btn-primary" onClick={() => setClinicOpen(true)}>Add clinic</button></>} />
       {error ? <ErrorState message={error} onRetry={() => void load()} /> : null}
       <div className="tabs" role="tablist">
         <button type="button" role="tab" aria-selected={tab === 'doctors'} className={`tab${tab === 'doctors' ? ' active' : ''}`} onClick={() => setTab('doctors')}>Doctors ({doctors.length})</button>
@@ -155,6 +189,57 @@ export default function DoctorsClinics(): JSX.Element {
           )}
         </div>
       )}
+      {doctorOpen ? (
+        <Modal title="Add doctor" sub="Class sets suggested visit frequency — A: 4/month, B: 2/month, C: 1/month." onClose={() => setDoctorOpen(false)}>
+          <form onSubmit={submitDoctor}>
+            <div className="form-grid">
+              <div className="field"><label htmlFor="dName">Doctor name</label><input id="dName" placeholder="Dr. …" value={doctorForm.name} onChange={(e) => setDoctorForm({ ...doctorForm, name: e.target.value })} required /></div>
+              <div className="field"><label htmlFor="dSpec">Specialization</label><input id="dSpec" value={doctorForm.specialization} onChange={(e) => setDoctorForm({ ...doctorForm, specialization: e.target.value })} required /></div>
+              <div className="field"><label htmlFor="dClass">Class</label>
+                <select id="dClass" value={doctorForm.doctorClass} onChange={(e) => setDoctorForm({ ...doctorForm, doctorClass: e.target.value })}>
+                  <option>A</option><option>B</option><option>C</option>
+                </select>
+              </div>
+              <div className="field"><label htmlFor="dTerritory">Territory</label><input id="dTerritory" value={doctorForm.territory} onChange={(e) => setDoctorForm({ ...doctorForm, territory: e.target.value })} /></div>
+              <div className="field"><label htmlFor="dMr">Assigned MR</label>
+                <select id="dMr" value={doctorForm.assignedMrId} onChange={(e) => setDoctorForm({ ...doctorForm, assignedMrId: e.target.value })}>
+                  <option value="">— unassigned —</option>
+                  {mrs.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                </select>
+              </div>
+            </div>
+            <div className="btn-row">
+              <button type="submit" className="btn btn-primary">Add doctor</button>
+              <button type="button" className="btn btn-secondary" onClick={() => setDoctorOpen(false)}>Cancel</button>
+            </div>
+          </form>
+        </Modal>
+      ) : null}
+
+      {clinicOpen ? (
+        <Modal title="Add clinic" sub="The pin is the geofence centre — visits are verified against it. Prefer MR-pinned locations from the phone where possible." onClose={() => setClinicOpen(false)}>
+          <form onSubmit={submitClinic}>
+            <div className="form-grid">
+              <div className="field"><label htmlFor="cDoctor">Doctor</label>
+                <select id="cDoctor" value={clinicForm.doctorId} onChange={(e) => setClinicForm({ ...clinicForm, doctorId: e.target.value })} required>
+                  <option value="">— choose doctor —</option>
+                  {doctors.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                </select>
+              </div>
+              <div className="field"><label htmlFor="cName">Clinic name</label><input id="cName" value={clinicForm.name} onChange={(e) => setClinicForm({ ...clinicForm, name: e.target.value })} required /></div>
+              <div className="field"><label htmlFor="cAddress">Address</label><input id="cAddress" value={clinicForm.address} onChange={(e) => setClinicForm({ ...clinicForm, address: e.target.value })} required /></div>
+              <div className="field"><label htmlFor="cLat">Latitude</label><input id="cLat" type="number" step="any" min={-90} max={90} placeholder="24.8138" value={clinicForm.lat} onChange={(e) => setClinicForm({ ...clinicForm, lat: e.target.value })} required /></div>
+              <div className="field"><label htmlFor="cLng">Longitude</label><input id="cLng" type="number" step="any" min={-180} max={180} placeholder="67.0359" value={clinicForm.lng} onChange={(e) => setClinicForm({ ...clinicForm, lng: e.target.value })} required /></div>
+              <div className="field"><label htmlFor="cRadius">Geofence radius (m)</label><input id="cRadius" type="number" min={10} max={500} value={clinicForm.radiusM} onChange={(e) => setClinicForm({ ...clinicForm, radiusM: Number(e.target.value) })} required /></div>
+              <div className="field"><label htmlFor="cHours">Visiting hours</label><input id="cHours" value={clinicForm.visitingHours} onChange={(e) => setClinicForm({ ...clinicForm, visitingHours: e.target.value })} /></div>
+            </div>
+            <div className="btn-row">
+              <button type="submit" className="btn btn-primary">Add clinic</button>
+              <button type="button" className="btn btn-secondary" onClick={() => setClinicOpen(false)}>Cancel</button>
+            </div>
+          </form>
+        </Modal>
+      ) : null}
       {toast ? <Toast message={toast} /> : null}
     </div>
   );

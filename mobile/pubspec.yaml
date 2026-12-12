@@ -20,11 +20,18 @@ dependencies:
   google_fonts: ^6.2.1
   flutter_secure_storage: ^9.2.4
   intl: ^0.19.0
+  # M13 fix: real device GPS. The app previously shipped with NO location
+  # implementation at all — only SimulatedLocationService. geolocator gives
+  # the real OS fix plus Position.isMocked (mock-location detection).
+  geolocator: ^13.0.2
+  safe_device: ^1.4.1
+  cryptography: ^2.9.0
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^4.0.0
+  sqflite_common_ffi: ^2.4.8
 
 flutter:
   uses-material-design: true

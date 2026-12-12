@@ -83,7 +83,8 @@ class SyncChip extends StatelessWidget {
           const SizedBox(width: 4),
           Text(
             state.label,
-            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color),
+            style: TextStyle(
+                fontSize: 11, fontWeight: FontWeight.w600, color: color),
           ),
         ],
       ),
@@ -219,7 +220,8 @@ class BrandHeader extends StatelessWidget {
       );
 }
 
-void showAppSnack(BuildContext context, String message, {bool isError = false}) {
+void showAppSnack(BuildContext context, String message,
+    {bool isError = false}) {
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
       content: Text(message),

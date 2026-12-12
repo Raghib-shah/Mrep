@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { addPlanEntry, approvePlan, copyPreviousPlan, getDoctors, getEmployees, getTourPlans, submitPlan } from '../api/service';
+import { addPlanEntry, approvePlan, copyPreviousPlan, createTourPlan, getDoctors, getEmployees, getTourPlans, karachiToday, submitPlan } from '../api/service';
+import { useAuth } from '../auth/AuthContext';
 import { EmptyState, ErrorState, LoadingSkeleton, Modal, PageHeader, StatusChip, Toast } from '../components/ui';
 import type { Doctor, Employee, TourPlan } from '../types';
 
-const MONTH = '2026-12';
+const MANAGER_ROLES = ['COMPANY_ADMIN', 'MD', 'GM', 'RSM', 'ASM'];
+
+const TODAY = karachiToday();
+const MONTH = TODAY.slice(0, 7);
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 function daysInMonth(year: number, month: number): Date[] {
@@ -15,6 +19,12 @@ function daysInMonth(year: number, month: number): Date[] {
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 export default function TourPlans(): JSX.Element {
+  const { user } = useAuth();
+  // SECURITY-AUDIT fix: the Approve/Copy/Add buttons were shown to every
+  // role — an MR could approve their own plan from the UI. Managers only;
+  // the backend enforces this too. Submit stays: an MR submits their own
+  // draft, a manager may submit a draft they own.
+  const isManager = !!user && MANAGER_ROLES.includes(user.role);
   const [plans, setPlans] = useState<TourPlan[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [doctors, setDoctors] = useState<Doctor[]>([]);
@@ -23,7 +33,9 @@ export default function TourPlans(): JSX.Element {
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
   const [addOpen, setAddOpen] = useState(false);
-  const [newDate, setNewDate] = useState('2026-12-14');
+  const [newDate, setNewDate] = useState(TODAY);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createMr, setCreateMr] = useState('');
   const [newStart, setNewStart] = useState('09:30');
   const [newEnd, setNewEnd] = useState('10:15');
   const [newDoctor, setNewDoctor] = useState('');
@@ -43,9 +55,13 @@ export default function TourPlans(): JSX.Element {
 
   const plan = useMemo(() => plans.find((p) => p.employeeId === selectedMr) ?? plans[0], [plans, selectedMr]);
   const mrs = employees.filter((e) => e.role === 'MR');
-  const monthDays = daysInMonth(2026, 12);
-  // Calendar starts on Monday: Dec 1 2026 is a Tuesday.
-  const leadBlanks = (new Date(2026, 11, 1).getDay() + 6) % 7;
+  const [year, month] = MONTH.split('-').map(Number);
+  const monthDays = daysInMonth(year, month);
+  const leadBlanks = (new Date(year, month - 1, 1).getDay() + 6) % 7;
+  const monthLabel = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric' }).format(new Date(year, month - 1, 1));
+  const prevMonthLabel = new Intl.DateTimeFormat('en-GB', { month: 'long' }).format(new Date(year, month - 2, 1));
+  const monthStart = `${MONTH}-01`;
+  const monthEnd = iso(new Date(year, month, 0));
 
   const act = async (fn: () => Promise<void>, msg: string) => {
     try { await fn(); await load(); setToast(msg); setTimeout(() => setToast(''), 4000); }
@@ -55,6 +71,7 @@ export default function TourPlans(): JSX.Element {
   const submitAdd = async (e: FormEvent) => {
     e.preventDefault();
     if (!plan) return;
+    if (newEnd <= newStart) { setError('End time must be after start time.'); return; }
     await act(() => addPlanEntry(plan.id, { date: newDate, startTime: newStart, endTime: newEnd, doctorId: newDoctor }), 'Visit added to the plan. The MR is notified at once.');
     setAddOpen(false);
   };
@@ -64,20 +81,21 @@ export default function TourPlans(): JSX.Element {
   return (
     <div>
       <PageHeader
-        title="Tour Plans — December 2026"
+        title={`Tour Plans — ${monthLabel}`}
         sub="Monthly tour plans per MR. Suggested frequency: Class A 4/month, B 2/month, C 1/month. The system warns about closed clinics, double-booked MRs, short travel time and slots outside the duty window."
         actions={plan ? (
           <>
-            <button type="button" className="btn btn-secondary" onClick={() => void act(() => copyPreviousPlan(plan.employeeId, MONTH), `Copied November plan into a new December draft for ${plan.employeeName}.`)}>Copy from November</button>
-            <button type="button" className="btn btn-secondary" onClick={() => setAddOpen(true)}>Add visit</button>
-            {plan.status === 'Draft' ? <button type="button" className="btn btn-primary" onClick={() => void act(() => submitPlan(plan.id), 'Plan submitted for manager approval.')}>Submit</button> : null}
-            {plan.status === 'Submitted' ? <button type="button" className="btn btn-teal" onClick={() => void act(() => approvePlan(plan.id), `Plan approved for ${plan.employeeName}. The MR is notified by push.`)}>Approve plan</button> : null}
+            {isManager ? <button type="button" className="btn btn-secondary" onClick={() => void act(() => copyPreviousPlan(plan.id, MONTH), `Copied ${prevMonthLabel} entries into ${monthLabel} for ${plan.employeeName}.`)}>Copy from {prevMonthLabel}</button> : null}
+            {isManager ? <button type="button" className="btn btn-secondary" onClick={() => setCreateOpen(true)}>Create plan</button> : null}
+            {isManager ? <button type="button" className="btn btn-secondary" onClick={() => setAddOpen(true)}>Add visit</button> : null}
+            {plan.status === 'Draft' && (isManager || plan.employeeId === user?.id) ? <button type="button" className="btn btn-primary" onClick={() => void act(() => submitPlan(plan.id), 'Plan submitted for manager approval.')}>Submit</button> : null}
+            {plan.status === 'Submitted' && isManager ? <button type="button" className="btn btn-teal" onClick={() => void act(() => approvePlan(plan.id), `Plan approved for ${plan.employeeName}. The MR is notified by push.`)}>Approve plan</button> : null}
           </>
-        ) : undefined}
+        ) : isManager ? <button type="button" className="btn btn-primary" onClick={() => setCreateOpen(true)}>Create plan</button> : undefined}
       />
       {error ? <ErrorState message={error} onRetry={() => void load()} /> : null}
       {loading ? <LoadingSkeleton /> : !plan ? (
-        <EmptyState icon="▦" title="No tour plans for December" body="Create a plan for an MR, or copy last month's plan as a starting point." />
+        <EmptyState icon="▦" title={`No tour plans for ${monthLabel}`} body="Create a plan for an MR, then add visits to it." />
       ) : (
         <>
           <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -90,13 +108,13 @@ export default function TourPlans(): JSX.Element {
           </div>
 
           <div className="card" style={{ marginBottom: 16 }}>
-            <div className="cal" role="grid" aria-label="December 2026 tour plan calendar">
+            <div className="cal" role="grid" aria-label={`${monthLabel} tour plan calendar`}>
               {DAYS.map((d) => <div key={d} className="cal-head">{d}</div>)}
               {Array.from({ length: leadBlanks }).map((_, i) => <div key={`blank-${i}`} className="cal-day other" />)}
               {monthDays.map((day) => {
                 const dateStr = iso(day);
                 const entries = plan.entries.filter((e) => e.date === dateStr);
-                const isToday = dateStr === '2026-12-11';
+                const isToday = dateStr === TODAY;
                 const isSunday = day.getDay() === 0;
                 return (
                   <div key={dateStr} className={`cal-day${isToday ? ' today' : ''}${isSunday ? ' other' : ''}`} role="gridcell" aria-label={`${dateStr}${entries.length ? `, ${entries.length} visit(s)` : ''}`}>
@@ -138,10 +156,10 @@ export default function TourPlans(): JSX.Element {
       )}
 
       {addOpen && plan ? (
-        <Modal title="Add visit to plan" sub={`${plan.employeeName} · December 2026`} onClose={() => setAddOpen(false)}>
+        <Modal title="Add visit to plan" sub={`${plan.employeeName} · ${monthLabel}`} onClose={() => setAddOpen(false)}>
           <form onSubmit={submitAdd}>
             <div className="form-grid">
-              <div className="field"><label htmlFor="nd">Date</label><input id="nd" type="date" value={newDate} min="2026-12-01" max="2026-12-31" onChange={(e) => setNewDate(e.target.value)} required /></div>
+              <div className="field"><label htmlFor="nd">Date</label><input id="nd" type="date" value={newDate} min={monthStart} max={monthEnd} onChange={(e) => setNewDate(e.target.value)} required /></div>
               <div className="field"><label htmlFor="ndoc">Doctor</label>
                 <select id="ndoc" value={newDoctor} onChange={(e) => setNewDoctor(e.target.value)}>
                   {doctors.map((d) => <option key={d.id} value={d.id}>{d.name} — {d.clinicName}</option>)}
@@ -153,6 +171,21 @@ export default function TourPlans(): JSX.Element {
             <div className="btn-row">
               <button type="submit" className="btn btn-primary">Add to plan</button>
               <button type="button" className="btn btn-secondary" onClick={() => setAddOpen(false)}>Cancel</button>
+            </div>
+          </form>
+        </Modal>
+      ) : null}
+      {createOpen ? (
+        <Modal title={`Create tour plan — ${monthLabel}`} sub="One plan per MR per month. Add visits after creating it." onClose={() => setCreateOpen(false)}>
+          <form onSubmit={(e) => { e.preventDefault(); const mr = createMr || mrs[0]?.id; if (!mr) { setError('No MR available to plan for.'); return; } void act(() => createTourPlan(mr, MONTH), `Tour plan created for ${monthLabel}.`); setCreateOpen(false); }}>
+            <div className="field"><label htmlFor="createMr">Medical Representative</label>
+              <select id="createMr" value={createMr || mrs[0]?.id || ''} onChange={(e) => setCreateMr(e.target.value)}>
+                {mrs.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+              </select>
+            </div>
+            <div className="btn-row">
+              <button type="submit" className="btn btn-primary">Create plan</button>
+              <button type="button" className="btn btn-secondary" onClick={() => setCreateOpen(false)}>Cancel</button>
             </div>
           </form>
         </Modal>

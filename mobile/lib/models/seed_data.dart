@@ -2,40 +2,40 @@ import 'models.dart';
 
 /// Seed data — EXACTLY the demo tenant from CONTRACT.md.
 /// Used by DemoApiClient when the real API is unreachable, and by tests.
-/// Demo passwords are DEMO ONLY (mr.ali / mr.sara / mr.bilal → Mr@123).
+///
+/// SECURITY-AUDIT fix: demo personas previously carried the REAL seed
+/// passwords, which shipped inside the APK. Demo login now picks a persona
+/// by login ID with no password (demo builds only, local data only) — the
+/// same rule as the web demo. Real accounts are checked by the server only.
 class SeedData {
   SeedData._();
 
   static const String companyName = 'Nova Pharma (Pvt) Ltd';
   static const String timezone = 'Asia/Karachi';
 
-  static const Map<String, Map<String, String>> demoUsers = <String, Map<String, String>>{
+  static const Map<String, Map<String, String>> demoUsers =
+      <String, Map<String, String>>{
     'mr.ali': <String, String>{
-      'password': 'Mr@123',
       'name': 'Ali Khan',
       'role': 'MR',
       'territory': 'Clifton/Defence',
     },
     'mr.sara': <String, String>{
-      'password': 'Mr@123',
       'name': 'Sara Malik',
       'role': 'MR',
       'territory': 'Gulshan/North Nazimabad',
     },
     'mr.bilal': <String, String>{
-      'password': 'Mr@123',
       'name': 'Bilal Hussain',
       'role': 'MR',
       'territory': 'Saddar/Korangi',
     },
     'asm.ahmed': <String, String>{
-      'password': 'Asm@123',
       'name': 'Ahmed Raza',
       'role': 'ASM',
       'territory': 'Karachi South',
     },
     'admin.nova': <String, String>{
-      'password': 'Admin@123',
       'name': 'Ayesha Siddiqui',
       'role': 'COMPANY_ADMIN',
       'territory': 'Karachi',
@@ -269,13 +269,15 @@ class SeedData {
         AppNotification(
           id: 'notif-2',
           title: 'Visit flagged for review',
-          body: 'Your visit to Dr. Sana Malik on 10 Dec was flagged: shorter than 5 minutes.',
+          body:
+              'Your visit to Dr. Sana Malik on 10 Dec was flagged: shorter than 5 minutes.',
           createdAtUtc: DateTime.utc(2026, 12, 10, 9, 30),
         ),
         AppNotification(
           id: 'notif-3',
           title: 'Plan reminder',
-          body: '3 visits are planned for today, 11 Dec. First visit 09:30 — Dr. Ayesha Khan.',
+          body:
+              '3 visits are planned for today, 11 Dec. First visit 09:30 — Dr. Ayesha Khan.',
           createdAtUtc: DateTime.utc(2026, 12, 11, 3, 0),
         ),
       ];

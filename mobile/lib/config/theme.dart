@@ -25,16 +25,22 @@ class AppTheme {
 
   static TextTheme _textTheme(TextTheme base) {
     // google_fonts with an explicit fallback so offline devices still render.
-    final TextStyle Function({required double fontSize, required FontWeight fontWeight, Color? color})
-        inter = ({required double fontSize, required FontWeight fontWeight, Color? color}) =>
-            GoogleFonts.inter(
-              fontSize: fontSize,
-              fontWeight: fontWeight,
-              color: color ?? text,
-              letterSpacing: -0.02 * fontSize,
-            );
+    final TextStyle Function(
+        {required double fontSize,
+        required FontWeight fontWeight,
+        Color? color}) inter = (
+            {required double fontSize,
+            required FontWeight fontWeight,
+            Color? color}) =>
+        GoogleFonts.inter(
+          fontSize: fontSize,
+          fontWeight: fontWeight,
+          color: color ?? text,
+          letterSpacing: -0.02 * fontSize,
+        );
     return base.copyWith(
-      displayLarge: inter(fontSize: 24, fontWeight: FontWeight.w700, color: navy),
+      displayLarge:
+          inter(fontSize: 24, fontWeight: FontWeight.w700, color: navy),
       titleLarge: inter(fontSize: 18, fontWeight: FontWeight.w700),
       titleMedium: inter(fontSize: 16, fontWeight: FontWeight.w600),
       bodyLarge: inter(fontSize: 14, fontWeight: FontWeight.w500),
@@ -86,7 +92,8 @@ class AppTheme {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(radiusInput),
           ),
-          textStyle: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w600),
+          textStyle:
+              GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w600),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
@@ -96,7 +103,8 @@ class AppTheme {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(radiusInput),
           ),
-          textStyle: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w600),
+          textStyle:
+              GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w600),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
@@ -116,8 +124,10 @@ class AppTheme {
           borderRadius: BorderRadius.circular(radiusInput),
           borderSide: const BorderSide(color: danger),
         ),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        labelStyle: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: text),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        labelStyle: GoogleFonts.inter(
+            fontSize: 13, fontWeight: FontWeight.w600, color: text),
         hintStyle: GoogleFonts.inter(fontSize: 14, color: muted),
       ),
       bottomNavigationBarTheme: const BottomNavigationBarThemeData(
@@ -125,7 +135,8 @@ class AppTheme {
         selectedItemColor: navy,
         unselectedItemColor: muted,
         type: BottomNavigationBarType.fixed,
-        selectedLabelStyle: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+        selectedLabelStyle:
+            TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
       ),
       chipTheme: base.chipTheme.copyWith(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),

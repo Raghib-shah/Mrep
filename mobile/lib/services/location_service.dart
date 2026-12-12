@@ -22,12 +22,15 @@ abstract class LocationService {
   Future<bool> get isLocationEnabled;
 }
 
-/// Simulated GPS for demo mode and tests.
+/// Simulated GPS for demo mode and tests ONLY.
 ///
 /// In demo mode the simulated position sits AT the requested clinic, so the
 /// demo visit flow can run end-to-end. [simulateMockLocation] flips the
 /// mock flag on — the visit must then be Flagged, never Verified (SEC-4).
-/// In production this class is never used; the real service reads the OS.
+/// Live flows must NEVER use this class: [GeolocatorLocationService] reads
+/// the real device GPS, and [resolveLocationService] enforces the choice
+/// (demo → simulated, live → real). A live visit built on simulated
+/// coordinates is exactly the M13 failure.
 class SimulatedLocationService implements LocationService {
   SimulatedLocationService({this.clinic, this.simulateMockLocation = false});
 
@@ -86,13 +89,14 @@ GpsReading demoReadingAt(Doctor doctor) => GpsReading(
 /// battery falls; below 10% only events are recorded; below 5% only
 /// essential actions run. Pure function, unit-testable.
 ({int intervalMinutes, bool eventsOnly, bool essentialsOnly, String note})
-batteryTrackingPolicy(int batteryPercent) {
+    batteryTrackingPolicy(int batteryPercent) {
   if (batteryPercent < 5) {
     return (
       intervalMinutes: 0,
       eventsOnly: true,
       essentialsOnly: true,
-      note: 'Battery below 5% — only essential actions run. Please charge your phone.',
+      note:
+          'Battery below 5% — only essential actions run. Please charge your phone.',
     );
   }
   if (batteryPercent < 10) {
@@ -100,7 +104,8 @@ batteryTrackingPolicy(int batteryPercent) {
       intervalMinutes: 0,
       eventsOnly: true,
       essentialsOnly: false,
-      note: 'Battery below 10% — only attendance and visit events are recorded.',
+      note:
+          'Battery below 10% — only attendance and visit events are recorded.',
     );
   }
   if (batteryPercent < 20) {
@@ -224,8 +229,10 @@ bool isPlausibleTravel({
   required GpsReading previous,
   required GpsReading current,
 }) {
-  final double seconds =
-      current.timestampUtc.difference(previous.timestampUtc).inSeconds.toDouble();
+  final double seconds = current.timestampUtc
+      .difference(previous.timestampUtc)
+      .inSeconds
+      .toDouble();
   if (seconds <= 0) return false;
   final double distanceM = haversineDistanceM(
     previous.latitude,
@@ -234,5 +241,5 @@ bool isPlausibleTravel({
     current.longitude,
   );
   final double kmh = distanceM / seconds * 3.6;
-  return kmh <= 200;
+  return kmh <= 150;
 }

@@ -41,3 +41,14 @@ Thumbs.db
 
 # Local tooling (not part of the product)
 tools/
+
+# Local SDK / build artifacts — never commit
+android-sdk/
+*.apk
+*.aab
+emulator-test/
+sdkproxy.env
+sdkproxy.sh
+localproxy.py
+android-env.sh
+android-env.sh.bak

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getReport, toCsv } from '../api/service';
+import { getReport, karachiToday, toCsv } from '../api/service';
 import type { ReportRow } from '../api/service';
 import { downloadCsv, EmptyState, ErrorState, LoadingSkeleton, PageHeader } from '../components/ui';
 
@@ -16,12 +16,12 @@ export default function Reports(): JSX.Element {
   const [rows, setRows] = useState<ReportRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [from, setFrom] = useState('2026-12-01');
-  const [to, setTo] = useState('2026-12-11');
+  const [from, setFrom] = useState(`${karachiToday().slice(0, 7)}-01`);
+  const [to, setTo] = useState(karachiToday());
 
   const load = async (k: Kind) => {
     setLoading(true); setError('');
-    try { setRows(await getReport(k)); }
+    try { setRows(await getReport(k, from, to)); }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not load the report.'); }
     finally { setLoading(false); }
   };

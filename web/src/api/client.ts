@@ -1,6 +1,18 @@
-// Typed API client matching CONTRACT.md: /api/v1, Bearer auth, error shape
+// Typed API client matching CONTRACT.md: /api/v1, error shape
 // { error: { code, message } }. Throws ApiError; network failures throw with
-// code 'NETWORK_ERROR' so callers can fall back to demo mode.
+// code 'NETWORK_ERROR'.
+//
+// SECURITY-AUDIT fix (web F3/F6/F12): tokens are NO LONGER stored in
+// localStorage — the backend sets them as HttpOnly cookies on login, and
+// every request sends them via `credentials: 'include'`. JavaScript can
+// never read the tokens, so an XSS flaw cannot steal a session. There is
+// no Authorization header and no token in JS memory at all.
+//
+// Refresh is also cookie-based and de-duplicated: concurrent 401s share
+// one in-flight refresh instead of racing token rotation. When refresh
+// fails, an 'mrep:auth-expired' event is dispatched so AuthContext can
+// send the user back to /login (previously the stale user stayed logged
+// in and pages just showed API errors).
 import type { ApiErrorShape } from '../types';
 
 export class ApiError extends Error {
@@ -15,47 +27,47 @@ export class ApiError extends Error {
 }
 
 const BASE = (import.meta.env.VITE_API_URL as string | undefined) || 'http://localhost:3000/api/v1';
-const TOKEN_KEY = 'mrep.accessToken';
-const REFRESH_KEY = 'mrep.refreshToken';
 
-export function getToken(): string | null { return localStorage.getItem(TOKEN_KEY); }
-export function setTokens(access: string, refresh: string): void {
-  localStorage.setItem(TOKEN_KEY, access);
-  localStorage.setItem(REFRESH_KEY, refresh);
+export const AUTH_EXPIRED_EVENT = 'mrep:auth-expired';
+function notifyAuthExpired(): void {
+  window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
 }
-export function clearTokens(): void {
-  localStorage.removeItem(TOKEN_KEY);
-  localStorage.removeItem(REFRESH_KEY);
+
+let refreshPromise: Promise<boolean> | null = null;
+async function tryRefresh(): Promise<boolean> {
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
+      try {
+        const r = await fetch(`${BASE}/auth/refresh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+          credentials: 'include',
+          signal: AbortSignal.timeout(8000),
+        });
+        return r.ok;
+      } catch {
+        return false;
+      } finally {
+        refreshPromise = null;
+      }
+    })();
+  }
+  return refreshPromise;
 }
 
 async function request<T>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
   let res: Response;
   try {
-    res = await fetch(`${BASE}${path}`, { ...init, headers, signal: AbortSignal.timeout(8000) });
+    res = await fetch(`${BASE}${path}`, { ...init, headers, credentials: 'include', signal: AbortSignal.timeout(8000) });
   } catch {
     throw new ApiError('NETWORK_ERROR', 'Could not reach the API server.');
   }
-  if (res.status === 401 && retry && getToken()) {
-    // Try one refresh, then retry the original call.
-    const refresh = localStorage.getItem(REFRESH_KEY);
-    if (refresh) {
-      try {
-        const r = await fetch(`${BASE}/auth/refresh`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ refreshToken: refresh }),
-          signal: AbortSignal.timeout(8000),
-        });
-        if (r.ok) {
-          const body = (await r.json()) as { accessToken: string; refreshToken: string };
-          setTokens(body.accessToken, body.refreshToken);
-          return request<T>(path, init, false);
-        }
-      } catch { /* fall through to 401 below */ }
-    }
-    clearTokens();
+  if (res.status === 401 && retry && !path.startsWith('/auth/login')) {
+    // Try one (shared) refresh, then retry the original call.
+    if (await tryRefresh()) return request<T>(path, init, false);
+    notifyAuthExpired();
     throw new ApiError('UNAUTHORIZED', 'Your session has expired. Please log in again.', 401);
   }
   if (!res.ok) {

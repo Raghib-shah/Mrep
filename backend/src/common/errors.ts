@@ -1,5 +1,5 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
-export type ErrorCode = 'VALIDATION_ERROR'|'UNAUTHORIZED'|'FORBIDDEN'|'NOT_FOUND'|'CONFLICT'|'ACCOUNT_LOCKED'|'DEVICE_NOT_APPROVED'|'POLICY_VIOLATION';
+export type ErrorCode = 'VALIDATION_ERROR'|'UNAUTHORIZED'|'FORBIDDEN'|'NOT_FOUND'|'CONFLICT'|'ACCOUNT_LOCKED'|'DEVICE_NOT_APPROVED'|'DEVICE_SIGNATURE_INVALID'|'DEVICE_SIGNATURE_MISSING'|'DEVICE_KEY_INVALID'|'POLICY_VIOLATION';
 export function apiError(code: ErrorCode, message: string, status: HttpStatus): HttpException {
   // Uniform error shape (CONTRACT.md): { error: { code, message } }
   return new HttpException({ error: { code, message } }, status);

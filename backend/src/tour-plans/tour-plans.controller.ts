@@ -7,6 +7,7 @@ import { ScopeService } from '../common/scope';
 import { PolicyService } from '../policy/policy.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import type { TourPlan, TourPlanEntry, User } from '../store/types';
+import { approvedLeaveOn } from '../common/leave';
 
 @Controller('tour-plans')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -48,6 +49,9 @@ export class TourPlansController {
   }
   @Post(':id/submit') submit(@CurrentUser() u: User, @Param('id') id: string) {
     const p = this.getPlan(id);
+    // SECURITY-AUDIT fix: submit had no tenant check — a user of another
+    // company could submit someone else's plan.
+    this.scope.requireSameCompany(u, p.companyId);
     if (u.role === 'MR' && p.employeeId !== u.id) throw forbidden('Not your plan');
     if (p.status !== 'DRAFT') throw conflict(`Plan is ${p.status}`);
     p.status = 'SUBMITTED'; p.updatedAt = this.store.now();
@@ -84,7 +88,13 @@ export class TourPlansController {
   @Get(':id/entries') entries(@CurrentUser() u: User, @Param('id') id: string) {
     const p = this.getPlan(id); this.scope.requireSameCompany(u, p.companyId);
     if (u.role === 'MR' && p.employeeId !== u.id) throw forbidden('Not your plan');
-    return [...this.store.tourPlanEntries.values()].filter(e => e.planId === id).sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime));
+    return [...this.store.tourPlanEntries.values()]
+      .filter(e => e.planId === id)
+      .sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime))
+      .map(e => {
+        const leave = approvedLeaveOn(this.store, p.employeeId, e.date);
+        return { ...e, onLeave: !!leave, leaveType: leave?.type ?? null };
+      });
   }
   @Post(':id/entries') addEntry(@CurrentUser() u: User, @Param('id') id: string, @Body() b: Record<string, unknown>) {
     const p = this.getPlan(id); this.canEdit(u, p);

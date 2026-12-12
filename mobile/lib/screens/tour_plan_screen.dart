@@ -25,16 +25,19 @@ class TourPlanScreen extends StatelessWidget {
     if (plan.isEmpty) {
       return const EmptyState(
         icon: Icons.calendar_month_outlined,
-        message: 'No tour plan for this month yet. Your manager publishes the monthly plan — it is cached here for offline use.',
+        message:
+            'No tour plan for this month yet. Your manager publishes the monthly plan — it is cached here for offline use.',
       );
     }
-    final Map<String, List<TourPlanEntry>> byDate = <String, List<TourPlanEntry>>{};
+    final Map<String, List<TourPlanEntry>> byDate =
+        <String, List<TourPlanEntry>>{};
     for (final TourPlanEntry e in plan) {
       byDate.putIfAbsent(e.date, () => <TourPlanEntry>[]).add(e);
     }
     final int planned = plan.length;
     final int done = state.visits
-        .where((Visit v) => v.status == VisitStatus.verified || v.status == VisitStatus.flagged)
+        .where((Visit v) =>
+            v.status == VisitStatus.verified || v.status == VisitStatus.flagged)
         .length;
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -45,14 +48,20 @@ class TourPlanScreen extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                const Text('December 2026', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppTheme.navy)),
+                const Text('December 2026',
+                    style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.navy)),
                 const SizedBox(height: 4),
-                Text('$planned visit(s) planned · $done completed · Status: Approved'),
+                Text(
+                    '$planned visit(s) planned · $done completed · Status: Approved'),
                 const SizedBox(height: 8),
                 const Text(
                   'Visit targets by class: A — 4/month, B — 2/month, C — 1/month. '
                   'A visit outside the plan is Flagged; a missed visit is decided by your manager.',
-                  style: TextStyle(fontSize: 12, color: AppTheme.muted, height: 1.4),
+                  style: TextStyle(
+                      fontSize: 12, color: AppTheme.muted, height: 1.4),
                 ),
               ],
             ),
@@ -63,23 +72,61 @@ class TourPlanScreen extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               SectionTitle(group.key),
+              if (group.value.any((TourPlanEntry e) => e.onLeave) ||
+                  state.myLeave.any((LeaveRequest l) =>
+                      l.status == LeaveStatus.approved &&
+                      l.covers(group.key)))
+                Card(
+                  color: AppTheme.teal.withValues(alpha: 0.08),
+                  child: const ListTile(
+                    leading:
+                        Icon(Icons.event_available, color: AppTheme.teal),
+                    title: Text('Approved leave this day',
+                        style: TextStyle(fontWeight: FontWeight.w700)),
+                    subtitle: Text(
+                        'Planned visits this day are not counted as missed.'),
+                  ),
+                ),
               ...group.value.map(
                 (TourPlanEntry e) {
-                  final Visit? match = state.visits.where(
-                    (Visit v) => v.doctor.id == e.doctor.id,
-                  ).firstOrNull;
+                  final Visit? match = state.visits
+                      .where(
+                        (Visit v) => v.doctor.id == e.doctor.id,
+                      )
+                      .firstOrNull;
                   return Card(
                     child: ListTile(
                       leading: CircleAvatar(
                         backgroundColor: AppTheme.navy,
-                        child: Text(e.doctor.doctorClass, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                        child: Text(e.doctor.doctorClass,
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700)),
                       ),
-                      title: Text(e.doctor.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                      subtitle: Text('${e.doctor.clinic.name}\n${e.startTime}–${e.endTime} · Priority ${e.priority} · ${e.purpose}'),
+                      title: Text(e.doctor.name,
+                          style: const TextStyle(fontWeight: FontWeight.w600)),
+                      subtitle: Text(
+                          '${e.doctor.clinic.name}\n${e.startTime}–${e.endTime} · Priority ${e.priority} · ${e.purpose}'),
                       isThreeLine: true,
-                      trailing: match != null
-                          ? StatusChip(status: match.status)
-                          : const StatusChip(status: VisitStatus.planned),
+                      trailing: e.onLeave
+                          ? Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: AppTheme.teal.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: const Text(
+                                'On leave',
+                                style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppTheme.teal),
+                              ),
+                            )
+                          : match != null
+                              ? StatusChip(status: match.status)
+                              : const StatusChip(status: VisitStatus.planned),
                     ),
                   );
                 },

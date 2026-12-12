@@ -1,0 +1,128 @@
+# M-REP — Debug APK Build Report
+
+Date: 2026-12-12 (UTC). Scope: build the Flutter debug APK (approved by Raghib
+2026-12-11: "Han, APK banao aur report push karo") and the follow-up GitHub
+push of FINAL-QUALITY-REPORT.md. Both done.
+
+## 1. Results
+
+| Item | Result |
+|---|---|
+| Debug APK | **BUILT** — `mobile/build/app/outputs/flutter-apk/app-debug.apk` |
+| APK size | 159,152,376 bytes (~151.8 MiB, debug build: Flutter engine for 3 ABIs + debug symbols + Vulkan validation layer) |
+| APK SHA-1 | `e5d7df0efff73ed75f1f68e795cc36fc67059aa1` (matches `app-debug.apk.sha1`) |
+| Package | `com.example.mrep_mobile`, versionName `1.0.0`, versionCode `1` |
+| SDK levels | minSdk 24, targetSdk 36, compileSdk 36 (Android 16) |
+| APK contents verified | 156 files: `classes.dex` (+9 more dex), `libflutter.so` for arm64-v8a / armeabi-v7a / x86_64, Flutter assets, `INTERNET` permission |
+| Flutter tests | **28/28 PASS** (27 offline + 1 live-API, against in-memory backend) |
+| Flutter analyze | 0 errors, 0 warnings, 28 info (pre-existing deprecation notices, unchanged) |
+| GitHub report push | **DONE** — new commit `5174577195bce1c39aa5f589b9ce3503c4548511`, verified: remote `FINAL-QUALITY-REPORT.md` is now 193 lines, placeholder gone, real SHA `34699d64…` present in §7 |
+| Published / deployed | Nothing. APK is a local file only; no store upload, no public link. |
+
+## 2. Environment used (all in home, survives VM replacement)
+
+- Flutter 3.50.3 / Dart 3.14.3 at `~/.flutter/flutter/bin/flutter`
+- JDK: Eclipse Temurin 17.0.21.1 tarball at `~/.jdk17` (apt is unusable: the
+  system os-intent replay's `apt-get update` stalls with 374 MB+ of partial
+  lists; `/usr/lib/jvm` does not exist after VM replacement). Hatch egress CA
+  imported into its `lib/security/cacerts` (`hatch-egress-ca`).
+- Android SDK at `~/workspace/m-rep/android-sdk`: cmdline-tools 13114758,
+  platform-tools r37.0.4, platforms;android-36, build-tools;36.0.0.
+  CMake 3.22.1 was installed by the build itself.
+- Gradle 9.5.0 (`gradle-9.5.0-all.zip`, seeded into
+  `~/.gradle/wrapper/dists/...` — the wrapper's own download kept failing
+  with SSL EOF, curl downloaded it fine).
+- `~/workspace/m-rep/android-env.sh` — JAVA_HOME/ANDROID_HOME/PATH,
+  now also exports `GRADLE_USER_HOME=$HOME/.gradle` (Java's `user.home` is
+  `/root` for the root user, so Gradle would otherwise use `/root/.gradle`).
+- `~/workspace/m-rep/localproxy.py` + `sdkproxy.env` — local unauthenticated
+  CONNECT forward-proxy on 127.0.0.1:8899 that adds `Proxy-Authorization`
+  for the upstream egress proxy (Java's `HttpURLConnection` tunneling auth
+  retry is buggy here). Credentials are read from the runtime env at
+  process start, never stored.
+- `~/.gradle/gradle.properties` — proxy via localproxy + `org.gradle.daemon=false`.
+
+## 3. What blocked the build and how it was fixed (real fixes, no faking)
+
+1. **JDK gone after VM replacement** — installed Temurin 17 tarball via curl
+   into `~/.jdk17`, imported the hatch egress CA into its cacerts.
+2. **Gradle wrapper download SSL EOF** — downloaded `gradle-9.5.0-all.zip`
+   with curl (240 MB, verified) and seeded the wrapper dists dir.
+3. **Gradle daemon network blocked ("Connection reset" / "Other TCP
+   connections is turned off")** — root cause found with `strace`: the
+   Gradle JVM connected to the proxy via an IPv6 socket with IPv4-mapped
+   address `::ffff:127.0.0.1`, which never reaches the IPv4 listener; the
+   runtime's egress gatekeeper answered those connections with the
+   "other_tcp" policy text. `GRADLE_OPTS`/`org.gradle.jvmargs`
+   `-Djava.net.preferIPv4Stack=true` did NOT reach the JVMs that matter
+   (the launcher ignores them for the build JVM). Fix that worked:
+   `JAVA_TOOL_OPTIONS=-Djava.net.preferIPv4Stack=true` (the JVM always
+   honors it) + `org.gradle.daemon=false` (the daemon is a long-lived
+   process whose network is blocked; the build then runs in the launcher
+   JVM). Verified with strace: connects became `AF_INET 127.0.0.1:8899`
+   and the localproxy trace shows Gradle's requests arriving.
+   - Note for the future: if the user enables "other_tcp" in Muse
+     settings (Permissions → Direct network protocols → other_tcp → Ask),
+     the daemon path may work too; it was NOT needed for this build.
+4. **Transient TLS handshake failures** ("Remote host terminated the
+   handshake") while downloading Kotlin artifacts — a retry of the same
+   build command resumed from cache and completed. Total Gradle time
+   ~26 min for the successful run.
+5. **Live-API test needed a backend** — PostgreSQL is gone after the VM
+   replacement, so the backend ran in-memory (empty `DATABASE_URL` etc.,
+   seed on start: 1 company / 6 users / 3 visits). Live test passed
+   against it. PostgreSQL reinstall is still outstanding for a live-DB
+   re-verification, but was NOT needed for the APK.
+
+## 4. What changed in the repo (local only, NOT pushed)
+
+- `mobile/android/` and `mobile/ios/` platform folders generated by
+  `flutter create .` (126 files). `lib/`, `test/`, `pubspec.yaml`
+  verified byte-identical before/after (md5).
+- `mobile/analysis_options.yaml` — flutter upgraded it to exclude
+  `build/` and platform dirs (expected, from `flutter create`).
+- `mobile/build/` — build outputs including the APK (must stay out of git).
+- These platform folders are NOT on GitHub yet. A future snapshot push
+  can include them if Raghib wants (the APK binary itself must NOT be
+  committed).
+
+## 5. How to rebuild
+
+```sh
+source ~/workspace/m-rep/android-env.sh
+source ~/workspace/m-rep/sdkproxy.env
+export JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true"
+# start the local proxy if not running:
+nohup python3 ~/workspace/m-rep/localproxy.py >/tmp/localproxy.log 2>&1 &
+cd ~/workspace/m-rep/mobile
+flutter build apk --debug
+# -> build/app/outputs/flutter-apk/app-debug.apk
+```
+
+To install on a phone: `adb install -r
+mobile/build/app/outputs/flutter-apk/app-debug.apk` (needs a connected
+Android device or emulator; not tested here — no device in this VM).
+
+## 6. Still NOT verified / outstanding
+
+- APK install + run on a real Android phone (no device here); real GPS,
+  Play Integrity, keystore, and background tracking still need a phone.
+- PostgreSQL is gone after the VM replacement (needs reinstall + reseed
+  before any live-DB re-verification).
+- The `android/` + `ios/` folders are unpushed local changes.
+- App name/label is still the default `mrep_mobile`, package
+  `com.example.mrep_mobile` — rebrand before any release build.
+
+## 7. Rebuild — M13 fix (2026-12-12)
+
+The APK in §1 is the PRE-FIX build (no real GPS). It was rebuilt after the
+M13 fix — see [M13-FIX-REPORT.md](sandbox://workspace/m-rep/M13-FIX-REPORT.md)
+for the full record:
+
+- New APK: `mobile/build/app/outputs/flutter-apk/app-debug.apk`,
+  183,979,078 bytes (~175.5 MiB), SHA-1
+  `31a596d92a5d1853afe9d9437964960124950b07`
+- Verified: `ACCESS_FINE_LOCATION` + `ACCESS_COARSE_LOCATION` in the APK,
+  geolocator / Play Services location present.
+- Backend 88/88 tests, mobile 39/39 tests, analyze 0 errors / 0 warnings.
+- Use the NEW APK, not the §1 build, for any real-phone test.

@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 
 import '../config/theme.dart';
 import '../models/models.dart';
+import '../services/geolocator_location_service.dart';
 import '../services/location_service.dart';
 import '../state/app_state.dart';
 import '../utils/validators.dart';
@@ -20,7 +21,8 @@ class DoctorsScreen extends StatelessWidget {
     if (state.doctors.isEmpty) {
       return EmptyState(
         icon: Icons.local_hospital_outlined,
-        message: 'No doctors yet. Ask your manager to assign doctors, or request a new one below.',
+        message:
+            'No doctors yet. Ask your manager to assign doctors, or request a new one below.',
         actionLabel: 'Request new doctor',
         onAction: () => Navigator.of(context).push(
           MaterialPageRoute<void>(builder: (_) => const RequestDoctorScreen()),
@@ -34,18 +36,24 @@ class DoctorsScreen extends StatelessWidget {
           (Doctor d) => Card(
             child: ListTile(
               leading: CircleAvatar(
-                backgroundColor: d.doctorClass == 'A' ? AppTheme.navy : AppTheme.teal,
-                child: Text(d.doctorClass, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                backgroundColor:
+                    d.doctorClass == 'A' ? AppTheme.navy : AppTheme.teal,
+                child: Text(d.doctorClass,
+                    style: const TextStyle(
+                        color: Colors.white, fontWeight: FontWeight.w700)),
               ),
-              title: Text(d.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-              subtitle: Text('${d.specialization} · Class ${d.doctorClass}\n${d.clinic.name}'),
+              title: Text(d.name,
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text(
+                  '${d.specialization} · Class ${d.doctorClass}\n${d.clinic.name}'),
               isThreeLine: true,
               trailing: Text(
                 '${d.visitFrequencyPerMonth}x/mo',
                 style: const TextStyle(color: AppTheme.muted, fontSize: 12),
               ),
               onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => DoctorDetailScreen(doctor: d)),
+                MaterialPageRoute<void>(
+                    builder: (_) => DoctorDetailScreen(doctor: d)),
               ),
             ),
           ),
@@ -53,7 +61,8 @@ class DoctorsScreen extends StatelessWidget {
         const SizedBox(height: 8),
         OutlinedButton.icon(
           onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(builder: (_) => const RequestDoctorScreen()),
+            MaterialPageRoute<void>(
+                builder: (_) => const RequestDoctorScreen()),
           ),
           icon: const Icon(Icons.add),
           label: const Text('Request new doctor / clinic'),
@@ -71,7 +80,8 @@ class DoctorDetailScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final AppState state = context.watch<AppState>();
-    final List<Visit> history = state.visits.where((Visit v) => v.doctor.id == doctor.id).toList();
+    final List<Visit> history =
+        state.visits.where((Visit v) => v.doctor.id == doctor.id).toList();
     return Scaffold(
       appBar: AppBar(title: Text(doctor.name)),
       body: ListView(
@@ -83,12 +93,17 @@ class DoctorDetailScreen extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Text(doctor.specialization, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                  Text('Class ${doctor.doctorClass} · ${doctor.visitFrequencyPerMonth} visit(s) per month'),
+                  Text(doctor.specialization,
+                      style: const TextStyle(
+                          fontSize: 16, fontWeight: FontWeight.w700)),
+                  Text(
+                      'Class ${doctor.doctorClass} · ${doctor.visitFrequencyPerMonth} visit(s) per month'),
                   const SizedBox(height: 12),
-                  const Text('Clinic', style: TextStyle(fontWeight: FontWeight.w700)),
+                  const Text('Clinic',
+                      style: TextStyle(fontWeight: FontWeight.w700)),
                   Text(doctor.clinic.name),
-                  Text(doctor.clinic.address, style: const TextStyle(color: AppTheme.muted)),
+                  Text(doctor.clinic.address,
+                      style: const TextStyle(color: AppTheme.muted)),
                   Text(
                     'GPS ${doctor.clinic.latitude}, ${doctor.clinic.longitude} · '
                     'Geofence ${doctor.clinic.radiusM} m · ${doctor.clinic.visitingHours} (${doctor.clinic.workingDays})',
@@ -102,7 +117,8 @@ class DoctorDetailScreen extends StatelessWidget {
           ),
           const SectionTitle('Visit history'),
           if (history.isEmpty)
-            const EmptyState(icon: Icons.history, message: 'No visits to this doctor yet.')
+            const EmptyState(
+                icon: Icons.history, message: 'No visits to this doctor yet.')
           else
             ...history.map(
               (Visit v) => Card(
@@ -138,9 +154,11 @@ class _RequestDoctorScreenState extends State<RequestDoctorScreen> {
   final TextEditingController _spec = TextEditingController();
   final TextEditingController _clinic = TextEditingController();
   final TextEditingController _address = TextEditingController();
-  final TextEditingController _hours = TextEditingController(text: '09:00-18:00');
+  final TextEditingController _hours =
+      TextEditingController(text: '09:00-18:00');
   String _doctorClass = 'B';
   GpsReading? _pin;
+  List<GpsReading>? _pinReadings;
   bool _pinning = false;
 
   @override
@@ -156,25 +174,39 @@ class _RequestDoctorScreenState extends State<RequestDoctorScreen> {
   Future<void> _pinLocation() async {
     setState(() => _pinning = true);
     // 15-second pinning capture (LOC-1): several readings, keep the best.
-    final List<GpsReading> readings =
-        await SimulatedLocationService().captureBurst(captureSeconds: 15);
-    final GpsReading best = bestReading(readings);
-    if (!mounted) return;
-    setState(() {
-      _pin = best;
-      _pinning = false;
-    });
-    showAppSnack(
-      context,
-      'Location pinned at ${best.latitude.toStringAsFixed(5)}, ${best.longitude.toStringAsFixed(5)} '
-      '(accuracy ${best.accuracyM.round()} m).',
-    );
+    // M13 fix: live mode uses REAL device GPS (demo mode: simulated at the
+    // clinic, demo data only). A failed capture leaves no pin — the request
+    // cannot be sent with a fabricated location.
+    try {
+      final List<GpsReading> readings = await context
+          .read<AppState>()
+          .locationService()
+          .captureBurst(captureSeconds: 15);
+      final GpsReading best = bestReading(readings);
+      if (!mounted) return;
+      setState(() {
+        _pin = best;
+        _pinReadings = readings;
+        _pinning = false;
+      });
+      showAppSnack(
+        context,
+        'Location pinned at ${best.latitude.toStringAsFixed(5)}, ${best.longitude.toStringAsFixed(5)} '
+        '(accuracy ${best.accuracyM.round()} m).',
+      );
+    } on GpsException catch (e) {
+      if (!mounted) return;
+      setState(() => _pinning = false);
+      showAppSnack(context, e.message, isError: true);
+    }
   }
 
   Future<void> _submit() async {
     if (!_key.currentState!.validate()) return;
     if (_pin == null) {
-      showAppSnack(context, 'Pin the location first — stand at the clinic and tap Pin Location.', isError: true);
+      showAppSnack(context,
+          'Pin the location first — stand at the clinic and tap Pin Location.',
+          isError: true);
       return;
     }
     final ClinicRequest request = ClinicRequest(
@@ -188,11 +220,16 @@ class _RequestDoctorScreenState extends State<RequestDoctorScreen> {
       longitude: _pin!.longitude,
       visitingHours: _hours.text.trim(),
     );
-    final bool ok = await context.read<AppState>().requestClinic(request);
+    final bool ok = await context.read<AppState>().requestClinic(
+          request,
+          readings: _pinReadings,
+        );
     if (!mounted) return;
     showAppSnack(
       context,
-      ok ? 'Request sent to your manager as Pending. Only an approved location can enter your tour plan.' : 'Could not send the request.',
+      ok
+          ? 'Request sent to your manager as Pending. Only an approved location can enter your tour plan.'
+          : 'Could not send the request.',
       isError: !ok,
     );
     if (ok) Navigator.of(context).pop();
@@ -214,39 +251,72 @@ class _RequestDoctorScreenState extends State<RequestDoctorScreen> {
                   style: TextStyle(color: AppTheme.muted, height: 1.5),
                 ),
                 const SizedBox(height: 16),
-                TextFormField(controller: _doctor, decoration: const InputDecoration(labelText: 'Doctor name'), validator: (String? v) => validateRequired(v, 'Doctor name')),
+                TextFormField(
+                    controller: _doctor,
+                    decoration: const InputDecoration(labelText: 'Doctor name'),
+                    validator: (String? v) =>
+                        validateRequired(v, 'Doctor name')),
                 const SizedBox(height: 12),
-                TextFormField(controller: _spec, decoration: const InputDecoration(labelText: 'Specialization'), validator: (String? v) => validateRequired(v, 'Specialization')),
+                TextFormField(
+                    controller: _spec,
+                    decoration:
+                        const InputDecoration(labelText: 'Specialization'),
+                    validator: (String? v) =>
+                        validateRequired(v, 'Specialization')),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
                   value: _doctorClass,
                   decoration: const InputDecoration(labelText: 'Doctor class'),
                   items: const <String>['A', 'B', 'C']
-                      .map((String c) => DropdownMenuItem<String>(value: c, child: Text('Class $c')))
+                      .map((String c) => DropdownMenuItem<String>(
+                          value: c, child: Text('Class $c')))
                       .toList(),
-                  onChanged: (String? v) => setState(() => _doctorClass = v ?? 'B'),
+                  onChanged: (String? v) =>
+                      setState(() => _doctorClass = v ?? 'B'),
                 ),
                 const SizedBox(height: 12),
-                TextFormField(controller: _clinic, decoration: const InputDecoration(labelText: 'Clinic / hospital name'), validator: (String? v) => validateRequired(v, 'Clinic name')),
+                TextFormField(
+                    controller: _clinic,
+                    decoration: const InputDecoration(
+                        labelText: 'Clinic / hospital name'),
+                    validator: (String? v) =>
+                        validateRequired(v, 'Clinic name')),
                 const SizedBox(height: 12),
-                TextFormField(controller: _address, decoration: const InputDecoration(labelText: 'Full address'), validator: (String? v) => validateRequired(v, 'Address')),
+                TextFormField(
+                    controller: _address,
+                    decoration:
+                        const InputDecoration(labelText: 'Full address'),
+                    validator: (String? v) => validateRequired(v, 'Address')),
                 const SizedBox(height: 12),
-                TextFormField(controller: _hours, decoration: const InputDecoration(labelText: 'Visiting hours', hintText: '09:00-18:00 — may run past midnight')),
+                TextFormField(
+                    controller: _hours,
+                    decoration: const InputDecoration(
+                        labelText: 'Visiting hours',
+                        hintText: '09:00-18:00 — may run past midnight')),
                 const SizedBox(height: 16),
                 Card(
                   child: ListTile(
-                    leading: const Icon(Icons.location_on_outlined, color: AppTheme.teal),
-                    title: const Text('Pin location', style: TextStyle(fontWeight: FontWeight.w700)),
+                    leading: const Icon(Icons.location_on_outlined,
+                        color: AppTheme.teal),
+                    title: const Text('Pin location',
+                        style: TextStyle(fontWeight: FontWeight.w700)),
                     subtitle: Text(_pin == null
                         ? 'No pin yet — 15-second GPS capture, best reading kept.'
                         : 'Pinned: ${_pin!.latitude.toStringAsFixed(5)}, ${_pin!.longitude.toStringAsFixed(5)} (accuracy ${_pin!.accuracyM.round()} m)'),
                     trailing: _pinning
-                        ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                        : TextButton(onPressed: _pinLocation, child: const Text('Pin Location')),
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2))
+                        : TextButton(
+                            onPressed: _pinLocation,
+                            child: const Text('Pin Location')),
                   ),
                 ),
                 const SizedBox(height: 16),
-                ElevatedButton(onPressed: _submit, child: const Text('Send request to manager')),
+                ElevatedButton(
+                    onPressed: _submit,
+                    child: const Text('Send request to manager')),
               ],
             ),
           ),

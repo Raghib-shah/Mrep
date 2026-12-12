@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getAttendance } from '../api/service';
+import { getAttendance, karachiToday } from '../api/service';
 import { downloadCsv, EmptyState, ErrorState, LoadingSkeleton, PageHeader, StatusChip } from '../components/ui';
 import { toCsv } from '../api/service';
 import type { AttendanceRecord } from '../types';
@@ -8,8 +8,10 @@ export default function Attendance(): JSX.Element {
   const [rows, setRows] = useState<AttendanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [from, setFrom] = useState('2026-12-10');
-  const [to, setTo] = useState('2026-12-11');
+  const today = karachiToday();
+  const weekAgo = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
+  const [from, setFrom] = useState(weekAgo);
+  const [to, setTo] = useState(today);
   const [filter, setFilter] = useState('All');
 
   const load = async () => {
@@ -29,7 +31,7 @@ export default function Attendance(): JSX.Element {
       <PageHeader
         title="Attendance"
         sub="Check-in and check-out with GPS verification. Late arrival and early departure are computed from policy (duty 09:00–18:00, grace 30 min)."
-        actions={<button type="button" className="btn btn-secondary" onClick={() => downloadCsv(`attendance-${from}-to-${to}.csv`, toCsv(rows.map((r) => ({ Employee: r.employeeName, Date: r.date, Start: r.startTime ?? '—', End: r.endTime ?? '—', Status: r.status, 'Late (min)': r.lateMinutes, 'Early (min)': r.earlyMinutes }))))}>Export CSV</button>}
+        actions={<button type="button" className="btn btn-secondary" onClick={() => downloadCsv(`attendance-${from}-to-${to}.csv`, toCsv(rows.map((r) => ({ Employee: r.employeeName, Date: r.date, Start: r.startTime ?? '—', End: r.endTime ?? '—', Status: r.status, 'Late (min)': r.lateMinutes > 0 ? r.lateMinutes : r.lateMinutes < 0 ? 'Yes' : '—', 'Early (min)': r.earlyMinutes > 0 ? r.earlyMinutes : r.earlyMinutes < 0 ? 'Yes' : '—' }))))}>Export CSV</button>}
       />
       {error ? <ErrorState message={error} onRetry={() => void load()} /> : null}
       <div className="card" style={{ marginBottom: 16 }}>
@@ -58,8 +60,8 @@ export default function Attendance(): JSX.Element {
                 <td>{r.startTime ?? '—'}</td>
                 <td>{r.endTime ?? '—'}</td>
                 <td><StatusChip status={r.status} /></td>
-                <td>{r.lateMinutes > 0 ? `${r.lateMinutes} min` : '—'}</td>
-                <td>{r.earlyMinutes > 0 ? `${r.earlyMinutes} min` : '—'}</td>
+                <td>{r.lateMinutes > 0 ? `${r.lateMinutes} min` : r.lateMinutes < 0 ? 'Yes' : '—'}</td>
+                <td>{r.earlyMinutes > 0 ? `${r.earlyMinutes} min` : r.earlyMinutes < 0 ? 'Yes' : '—'}</td>
                 <td>{r.location}</td>
               </tr>
             ))}

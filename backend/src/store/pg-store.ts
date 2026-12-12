@@ -228,17 +228,21 @@ const EMPLOYEE_REQUESTS: TableDef<t.EmployeeRequest> = {
 const DEVICES: TableDef<t.Device> = {
   table: 'devices',
   field: 'devices',
-  cols: ['id', 'company_id', 'user_id', 'public_key', 'model', 'os', 'os_version', 'platform', 'status', 'attestation', 'auto_recoveries_30d', 'created_at', 'updated_at'],
+  cols: ['id', 'company_id', 'user_id', 'public_key', 'key_algorithm', 'key_storage', 'model', 'os', 'os_version', 'platform', 'status', 'attestation', 'auto_recoveries_30d', 'created_at', 'updated_at'],
   conflict: 'id',
   toRow: (e) => ({
     id: e.id, company_id: e.companyId, user_id: e.userId, public_key: e.publicKey,
+    key_algorithm: e.keyAlgorithm, key_storage: e.keyStorage,
     model: e.model, os: e.os, os_version: e.osVersion, platform: e.platform, status: e.status,
     attestation: j(e.attestation), auto_recoveries_30d: e.autoRecoveries30d,
     created_at: e.createdAt, updated_at: e.updatedAt,
   }),
   fromRow: (r) => ({
     id: String(r.id), companyId: String(r.company_id), userId: String(r.user_id),
-    publicKey: String(r.public_key), model: unStr(r.model), os: unStr(r.os),
+    publicKey: String(r.public_key),
+    keyAlgorithm: r.key_algorithm === 'ES256' ? 'ES256' : undefined,
+    keyStorage: r.key_storage === 'hardware' || r.key_storage === 'software' ? r.key_storage : undefined,
+    model: unStr(r.model), os: unStr(r.os),
     osVersion: unStr(r.os_version), platform: r.platform as t.Device['platform'],
     status: r.status as t.Device['status'],
     attestation: (r.attestation as t.Device['attestation']) ?? null,
@@ -393,7 +397,7 @@ const PLAN_CHANGES: TableDef<t.PlanChange> = {
 const ATTENDANCE: TableDef<t.Attendance> = {
   table: 'attendance',
   field: 'attendance',
-  cols: ['id', 'company_id', 'employee_id', 'date', 'client_id', 'start_time', 'end_time', 'start_location', 'end_location', 'late', 'early_departure', 'auto_closed', 'status', 'policy_version', 'device_time', 'server_time', 'created_at'],
+  cols: ['id', 'company_id', 'employee_id', 'date', 'client_id', 'start_time', 'end_time', 'start_location', 'end_location', 'late', 'early_departure', 'auto_closed', 'status', 'anomaly_reasons', 'policy_version', 'device_time', 'server_time', 'created_at'],
   geoCols: new Set(['start_location', 'end_location']),
   conflict: 'id',
   toRow: (e) => ({
@@ -402,7 +406,7 @@ const ATTENDANCE: TableDef<t.Attendance> = {
     start_location: e.startLat != null && e.startLng != null ? [e.startLng, e.startLat] : null,
     end_location: e.endLat != null && e.endLng != null ? [e.endLng, e.endLat] : null,
     late: e.late, early_departure: e.earlyDeparture, auto_closed: e.autoClosed,
-    status: e.status, policy_version: e.policyVersion, device_time: e.deviceTime,
+    status: e.status, anomaly_reasons: e.anomalyReasons ?? [], policy_version: e.policyVersion, device_time: e.deviceTime,
     server_time: e.serverTime, created_at: e.createdAt,
   }),
   fromRow: (r) => ({
@@ -415,6 +419,7 @@ const ATTENDANCE: TableDef<t.Attendance> = {
     endLng: r.end_location_lng == null ? null : Number(r.end_location_lng),
     late: Boolean(r.late), earlyDeparture: Boolean(r.early_departure),
     autoClosed: Boolean(r.auto_closed), status: r.status as t.Attendance['status'],
+    anomalyReasons: (r.anomaly_reasons as string[]) ?? [],
     policyVersion: Number(r.policy_version), deviceTime: isoOrNull(r.device_time),
     serverTime: iso(r.server_time) ?? '', createdAt: iso(r.created_at) ?? '',
   }),
@@ -541,6 +546,32 @@ const NOTIFICATIONS: TableDef<t.Notification> = {
   companyOf,
 };
 
+
+const LEAVE_REQUESTS: TableDef<t.LeaveRequest> = {
+  table: 'leave_requests',
+  field: 'leaveRequests',
+  cols: ['id', 'company_id', 'employee_id', 'type', 'start_date', 'end_date', 'reason', 'status', 'client_id', 'decided_by', 'decided_at', 'decision_reason', 'created_at', 'updated_at'],
+  conflict: 'id',
+  toRow: (e) => ({
+    id: e.id, company_id: e.companyId, employee_id: e.employeeId, type: e.type,
+    start_date: e.startDate, end_date: e.endDate, reason: e.reason, status: e.status,
+    client_id: e.clientId, decided_by: e.decidedBy, decided_at: e.decidedAt,
+    decision_reason: e.decisionReason, created_at: e.createdAt, updated_at: e.updatedAt,
+  }),
+  fromRow: (r) => ({
+    id: String(r.id), companyId: String(r.company_id), employeeId: String(r.employee_id),
+    type: r.type as t.LeaveRequest['type'],
+    startDate: dateOnly(r.start_date) ?? '', endDate: dateOnly(r.end_date) ?? '',
+    reason: String(r.reason ?? ''), status: r.status as t.LeaveRequest['status'],
+    clientId: unStr(r.client_id) ?? null,
+    decidedBy: r.decided_by == null ? null : String(r.decided_by),
+    decidedAt: isoOrNull(r.decided_at),
+    decisionReason: unStr(r.decision_reason) ?? null,
+    createdAt: iso(r.created_at) ?? '', updatedAt: iso(r.updated_at) ?? '',
+  }),
+  companyOf,
+};
+
 const REFRESH_TOKENS: TableDef<t.RefreshToken> = {
   table: 'refresh_tokens',
   field: 'refreshTokens',
@@ -569,7 +600,7 @@ const IDEMPOTENCY: TableDef<{ key: string; userId: string; result: unknown }> = 
 const TABLE_DEFS: TableDef<any>[] = [
   COMPANIES, POLICIES, USERS, EMPLOYEE_REQUESTS, DEVICES, DOCTORS, CLINICS,
   CLINIC_REQUESTS, TOUR_PLANS, TOUR_PLAN_ENTRIES, PLAN_CHANGES, ATTENDANCE,
-  VISITS, TRACKING, TRACKING_GAPS, AUDIT_LOGS, NOTIFICATIONS, REFRESH_TOKENS, IDEMPOTENCY,
+  VISITS, TRACKING, TRACKING_GAPS, AUDIT_LOGS, NOTIFICATIONS, LEAVE_REQUESTS, REFRESH_TOKENS, IDEMPOTENCY,
 ];
 const DEF_BY_TABLE = new Map(TABLE_DEFS.map((d) => [d.table, d]));
 
@@ -631,6 +662,7 @@ export class PgStore extends Store {
     this.tracking = new PgMap(track('tracking_points'));
     this.trackingGaps = new PgMap(track('tracking_gaps'));
     this.notifications = new PgMap(track('notifications'));
+    this.leaveRequests = new PgMap(track('leave_requests'));
     this.refreshTokens = new PgMap(track('refresh_tokens'));
     this.idempotency = new PgMap(track('idempotency_keys'));
     this.tenantPool = new Pool({ connectionString: databaseUrl, max: 5, connectionTimeoutMillis: 5000 });

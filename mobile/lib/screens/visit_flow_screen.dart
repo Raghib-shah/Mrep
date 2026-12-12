@@ -5,7 +5,6 @@ import 'package:uuid/uuid.dart';
 import '../config/theme.dart';
 import '../models/models.dart';
 import '../models/seed_data.dart';
-import '../services/location_service.dart';
 import '../state/app_state.dart';
 import '../utils/validators.dart';
 import '../widgets/app_widgets.dart';
@@ -60,12 +59,13 @@ class _VisitFlowScreenState extends State<VisitFlowScreen> {
     if (entry == null) return;
     setState(() {
       _capturing = true;
-      _captureMessage = 'Capturing GPS for 10–15 seconds… stand still, in open sky if you can.';
+      _captureMessage =
+          'Capturing GPS for 10–15 seconds… stand still, in open sky if you can.';
     });
     final AppState state = context.read<AppState>();
     final ({bool ok, String message}) result = await state.startVisit(
       entry,
-      location: simulatedAtClinic(entry.doctor),
+      location: state.locationService(clinic: entry.doctor.clinic),
       outsidePlanReason: _outsideReason.isEmpty ? null : _outsideReason,
     );
     if (!mounted) return;
@@ -84,8 +84,8 @@ class _VisitFlowScreenState extends State<VisitFlowScreen> {
     final Visit? active = state.activeVisit;
     if (active == null) return;
     setState(() => _capturing = true);
-    final ({bool ok, String message}) result =
-        await state.endVisit(simulatedAtClinic(active.doctor));
+    final ({bool ok, String message}) result = await state
+        .endVisit(state.locationService(clinic: active.doctor.clinic));
     if (!mounted) return;
     setState(() => _capturing = false);
     showAppSnack(context, result.message, isError: !result.ok);
@@ -107,7 +107,9 @@ class _VisitFlowScreenState extends State<VisitFlowScreen> {
     if (!mounted) return;
     showAppSnack(
       context,
-      ok ? 'DCR saved${state.demoMode ? ' (Demo mode — saved locally)' : ''}. It will sync in the background.' : 'Could not save the DCR.',
+      ok
+          ? 'DCR saved${state.demoMode ? ' (Demo mode — saved locally)' : ''}. It will sync in the background.'
+          : 'Could not save the DCR.',
       isError: !ok,
     );
     if (ok) Navigator.of(context).pop();
@@ -120,7 +122,9 @@ class _VisitFlowScreenState extends State<VisitFlowScreen> {
 
     // DCR stage: a visit has ended and needs its report.
     final Visit? endedNeedingDcr = widget.visitForDcr ??
-        state.visits.where((Visit v) => v.endedAtUtc != null && v.dcr == null).firstOrNull;
+        state.visits
+            .where((Visit v) => v.endedAtUtc != null && v.dcr == null)
+            .firstOrNull;
     if (endedNeedingDcr != null && widget.visitForDcr != null) {
       return _dcrScaffold(context, endedNeedingDcr);
     }
@@ -139,15 +143,22 @@ class _VisitFlowScreenState extends State<VisitFlowScreen> {
                   padding: const EdgeInsets.all(20),
                   child: Column(
                     children: <Widget>[
-                      Text(active.doctor.name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-                      Text(active.doctor.clinic.name, style: const TextStyle(color: AppTheme.muted)),
+                      Text(active.doctor.name,
+                          style: const TextStyle(
+                              fontSize: 18, fontWeight: FontWeight.w700)),
+                      Text(active.doctor.clinic.name,
+                          style: const TextStyle(color: AppTheme.muted)),
                       const SizedBox(height: 16),
                       Text(
                         formatTimer(state.visitElapsed),
-                        style: const TextStyle(fontSize: 48, fontWeight: FontWeight.w800, color: AppTheme.navy),
+                        style: const TextStyle(
+                            fontSize: 48,
+                            fontWeight: FontWeight.w800,
+                            color: AppTheme.navy),
                       ),
                       Text(
-                        state.visitElapsed.inMinutes >= state.policy.minVisitMinutes
+                        state.visitElapsed.inMinutes >=
+                                state.policy.minVisitMinutes
                             ? 'Minimum ${state.policy.minVisitMinutes} minutes reached — you may end the visit.'
                             : 'Minimum ${state.policy.minVisitMinutes} minutes — ending early will Flag the visit.',
                         textAlign: TextAlign.center,
@@ -176,7 +187,11 @@ class _VisitFlowScreenState extends State<VisitFlowScreen> {
                 style: TextStyle(color: AppTheme.muted, height: 1.5),
               ),
             ] else ...<Widget>[
-              const Text('Start a visit', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: AppTheme.navy)),
+              const Text('Start a visit',
+                  style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.navy)),
               const SizedBox(height: 4),
               const Text(
                 'Choose a planned doctor. The app captures GPS for 10–15 seconds and '
@@ -189,13 +204,17 @@ class _VisitFlowScreenState extends State<VisitFlowScreen> {
                   child: RadioListTile<TourPlanEntry>(
                     value: e,
                     groupValue: _selectedEntry,
-                    onChanged: (TourPlanEntry? v) => setState(() => _selectedEntry = v),
-                    title: Text(e.doctor.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                    subtitle: Text('${e.doctor.clinic.name}\n${e.startTime}–${e.endTime}'),
+                    onChanged: (TourPlanEntry? v) =>
+                        setState(() => _selectedEntry = v),
+                    title: Text(e.doctor.name,
+                        style: const TextStyle(fontWeight: FontWeight.w600)),
+                    subtitle: Text(
+                        '${e.doctor.clinic.name}\n${e.startTime}–${e.endTime}'),
                     isThreeLine: true,
                     secondary: CircleAvatar(
                       backgroundColor: AppTheme.navy,
-                      child: Text(e.doctor.doctorClass, style: const TextStyle(color: Colors.white)),
+                      child: Text(e.doctor.doctorClass,
+                          style: const TextStyle(color: Colors.white)),
                     ),
                   ),
                 ),
@@ -208,7 +227,8 @@ class _VisitFlowScreenState extends State<VisitFlowScreen> {
               const SizedBox(height: 8),
               TextField(
                 decoration: const InputDecoration(
-                  labelText: 'Visiting outside the plan? Give a reason (optional)',
+                  labelText:
+                      'Visiting outside the plan? Give a reason (optional)',
                   hintText: 'e.g. Doctor requested an urgent visit',
                 ),
                 onChanged: (String v) => _outsideReason = v,
@@ -230,8 +250,10 @@ class _VisitFlowScreenState extends State<VisitFlowScreen> {
                 Card(
                   color: const Color(0xFFFEF3C7),
                   child: ListTile(
-                    leading: const Icon(Icons.warning_amber, color: AppTheme.warning),
-                    title: const Text('GPS keeps failing?', style: TextStyle(fontWeight: FontWeight.w700)),
+                    leading: const Icon(Icons.warning_amber,
+                        color: AppTheme.warning),
+                    title: const Text('GPS keeps failing?',
+                        style: TextStyle(fontWeight: FontWeight.w700)),
                     subtitle: const Text(
                       'Move to open sky and try again. If it still fails, send a Request Review '
                       'with a photo and a reason — your work is not blocked.',
@@ -239,16 +261,22 @@ class _VisitFlowScreenState extends State<VisitFlowScreen> {
                     trailing: TextButton(
                       onPressed: _selectedEntry == null
                           ? null
-                          : () => _requestReviewForEntry(context, _selectedEntry!),
+                          : () =>
+                              _requestReviewForEntry(context, _selectedEntry!),
                       child: const Text('Request Review'),
                     ),
                   ),
                 ),
               const SizedBox(height: 16),
               ElevatedButton(
-                onPressed: (_selectedEntry == null || _capturing) ? null : _startVisit,
+                onPressed:
+                    (_selectedEntry == null || _capturing) ? null : _startVisit,
                 child: _capturing
-                    ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                    ? const SizedBox(
+                        height: 20,
+                        width: 20,
+                        child: CircularProgressIndicator(
+                            color: Colors.white, strokeWidth: 2))
                     : const Text('Start Visit'),
               ),
               if (state.demoMode) ...<Widget>[
@@ -261,17 +289,21 @@ class _VisitFlowScreenState extends State<VisitFlowScreen> {
                 ),
               ],
             ],
-            if (endedNeedingDcr != null && widget.visitForDcr == null) ...<Widget>[
+            if (endedNeedingDcr != null &&
+                widget.visitForDcr == null) ...<Widget>[
               const SizedBox(height: 16),
               Card(
                 child: ListTile(
-                  leading: const Icon(Icons.assignment_outlined, color: AppTheme.warning),
+                  leading: const Icon(Icons.assignment_outlined,
+                      color: AppTheme.warning),
                   title: Text('DCR pending — ${endedNeedingDcr.doctor.name}'),
-                  subtitle: const Text('Submit the Daily Call Report for this visit.'),
+                  subtitle: const Text(
+                      'Submit the Daily Call Report for this visit.'),
                   trailing: TextButton(
                     onPressed: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
-                        builder: (_) => VisitFlowScreen(visitForDcr: endedNeedingDcr),
+                        builder: (_) =>
+                            VisitFlowScreen(visitForDcr: endedNeedingDcr),
                       ),
                     ),
                     child: const Text('Write DCR'),
@@ -313,7 +345,8 @@ class _VisitFlowScreenState extends State<VisitFlowScreen> {
                 validator: validateDcrSummary,
               ),
               const SizedBox(height: 16),
-              const Text('Products discussed', style: TextStyle(fontWeight: FontWeight.w700)),
+              const Text('Products discussed',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
               ...SeedData.products.map(
                 (String p) => CheckboxListTile(
                   value: _products.contains(p),
@@ -347,16 +380,24 @@ class _VisitFlowScreenState extends State<VisitFlowScreen> {
               DropdownButtonFormField<String>(
                 value: _outcome,
                 decoration: const InputDecoration(labelText: 'Outcome'),
-                items: const <String>['Productive', 'Follow-up needed', 'Not interested', 'Doctor not met']
-                    .map((String o) => DropdownMenuItem<String>(value: o, child: Text(o)))
+                items: const <String>[
+                  'Productive',
+                  'Follow-up needed',
+                  'Not interested',
+                  'Doctor not met'
+                ]
+                    .map((String o) =>
+                        DropdownMenuItem<String>(value: o, child: Text(o)))
                     .toList(),
-                onChanged: (String? v) => setState(() => _outcome = v ?? 'Productive'),
+                onChanged: (String? v) =>
+                    setState(() => _outcome = v ?? 'Productive'),
               ),
               const SizedBox(height: 16),
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Next follow-up date'),
-                subtitle: Text(_followUp == null ? 'Not set' : formatDate(_followUp!)),
+                subtitle: Text(
+                    _followUp == null ? 'Not set' : formatDate(_followUp!)),
                 trailing: TextButton(
                   onPressed: () async {
                     final DateTime? picked = await showDatePicker(
@@ -397,13 +438,16 @@ class _VisitFlowScreenState extends State<VisitFlowScreen> {
     if (context.mounted) {
       showAppSnack(
         context,
-        ok ? 'Review requested — your manager will see this visit as Flagged.' : 'Could not send the request.',
+        ok
+            ? 'Review requested — your manager will see this visit as Flagged.'
+            : 'Could not send the request.',
         isError: !ok,
       );
     }
   }
 
-  Future<void> _requestReviewForEntry(BuildContext context, TourPlanEntry entry) async {
+  Future<void> _requestReviewForEntry(
+      BuildContext context, TourPlanEntry entry) async {
     final bool ok = await context.read<AppState>().requestReviewForPlanned(
           entry,
           'GPS/geofence check failed repeatedly at the clinic. Please review.',

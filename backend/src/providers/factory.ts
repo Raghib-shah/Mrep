@@ -53,6 +53,22 @@ class ConfigurableAttestationService implements AttestationProvider {
   }
 }
 
+/**
+ * SECURITY-AUDIT fix: fail-closed attestation in production.
+ *
+ * The stub attestation accepts the publicly-known token 'stub-valid'
+ * (the string is in this public repo). In dev/test that is the intended
+ * demo behaviour. In production it would let ANYONE register ANY device
+ * as "attested" — the whole device-trust story collapses. So in
+ * production, when no real attestation provider is configured, device
+ * registration is refused outright instead of silently trusting the stub.
+ */
+class FailClosedAttestationService implements AttestationProvider {
+  async verify(): Promise<{ passed: boolean; provider: string; detail: string }> {
+    return { passed: false, provider: 'fail-closed', detail: 'No real attestation provider is configured in production — device registration is disabled until Play Integrity / App Attest is wired (see STEP5-REPORT.md §6)' };
+  }
+}
+
 export function providerStatus(env: NodeJS.ProcessEnv = process.env): ProviderStatus {
   const fcmConfigured = Boolean(env.FCM_PROJECT_ID && (env.FCM_SERVICE_ACCOUNT_JSON || env.GOOGLE_APPLICATION_CREDENTIALS));
   const otpConfigured =
@@ -111,7 +127,8 @@ export function createProviders(env: NodeJS.ProcessEnv = process.env): ProviderS
 
   // Attestation — Android: Play Integrity when configured; iOS: stub.
   let androidAttestation: AttestationProvider = new StubAttestationService();
-  if (env.PLAY_INTEGRITY_PACKAGE_NAME && (env.PLAY_INTEGRITY_SERVICE_ACCOUNT_JSON || env.GOOGLE_APPLICATION_CREDENTIALS)) {
+  const integrityConfigured = Boolean(env.PLAY_INTEGRITY_PACKAGE_NAME && (env.PLAY_INTEGRITY_SERVICE_ACCOUNT_JSON || env.GOOGLE_APPLICATION_CREDENTIALS));
+  if (integrityConfigured) {
     const credentials = serviceAccountFromEnv(env, 'PLAY_INTEGRITY_SERVICE_ACCOUNT_JSON');
     if (credentials) {
       const getAccessToken = createGoogleAccessTokenProvider({
@@ -119,13 +136,15 @@ export function createProviders(env: NodeJS.ProcessEnv = process.env): ProviderS
         scopes: ['https://www.googleapis.com/auth/playintegrity'],
       });
       androidAttestation = new PlayIntegrityAttestationProvider({
-        packageName: env.PLAY_INTEGRITY_PACKAGE_NAME,
+        packageName: env.PLAY_INTEGRITY_PACKAGE_NAME as string,
         getAccessToken,
       });
       log.log('[Providers] attestation (android): Play Integrity selected');
     }
   }
-  const attestation: AttestationProvider = new ConfigurableAttestationService(androidAttestation, new StubAttestationService());
+  const attestation: AttestationProvider = process.env.NODE_ENV === 'production' && !integrityConfigured
+    ? new FailClosedAttestationService()
+    : new ConfigurableAttestationService(androidAttestation, new StubAttestationService());
 
   // Storage — S3-compatible presigned PUTs.
   let storage: StorageProvider = new StubStorageProvider();

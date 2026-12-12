@@ -25,6 +25,7 @@ export class Store {
   trackingGaps = new Map<string, t.TrackingGap>();
   auditLogs: t.AuditLog[] = [];
   notifications = new Map<string, t.Notification>();
+  leaveRequests = new Map<string, t.LeaveRequest>();
   refreshTokens = new Map<string, t.RefreshToken>();
   /** Idempotency: key = `${userId}:${scope}:${clientId}` -> stored result */
   idempotency = new Map<string, unknown>();

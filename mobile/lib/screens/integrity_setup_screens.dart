@@ -13,7 +13,8 @@ class IntegrityBlockScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final AppState state = context.watch<AppState>();
-    final String reason = state.lastIntegrity?.shortReason ?? 'Integrity check failed';
+    final String reason =
+        state.lastIntegrity?.shortReason ?? 'Integrity check failed';
     final String guidance = state.lastIntegrity?.fixGuidance ??
         'A device integrity check failed. Follow the guidance below, then tap Check Again.';
     return Scaffold(
@@ -24,7 +25,8 @@ class IntegrityBlockScreen extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               const SizedBox(height: 32),
-              const Icon(Icons.shield_outlined, size: 64, color: AppTheme.danger),
+              const Icon(Icons.shield_outlined,
+                  size: 64, color: AppTheme.danger),
               const SizedBox(height: 16),
               Text(
                 reason,
@@ -42,7 +44,8 @@ class IntegrityBlockScreen extends StatelessWidget {
               const Spacer(),
               ElevatedButton(
                 onPressed: () async {
-                  final bool clean = await context.read<AppState>().runIntegrityCheck();
+                  final bool clean =
+                      await context.read<AppState>().runIntegrityCheck();
                   if (clean && context.mounted) {
                     context.read<AppState>().unblockAfterFix();
                   }
@@ -109,7 +112,10 @@ class SetupGuideScreen extends StatelessWidget {
           children: <Widget>[
             const Text(
               'Keep M-REP running in the background',
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: AppTheme.navy),
+              style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.navy),
             ),
             const SizedBox(height: 8),
             const Text(
@@ -134,8 +140,10 @@ class SetupGuideScreen extends StatelessWidget {
             ...brandSteps.map(
               ((String, String) step) => Card(
                 child: ListTile(
-                  leading: const Icon(Icons.phone_android, color: AppTheme.teal),
-                  title: Text(step.$1, style: const TextStyle(fontWeight: FontWeight.w700)),
+                  leading:
+                      const Icon(Icons.phone_android, color: AppTheme.teal),
+                  title: Text(step.$1,
+                      style: const TextStyle(fontWeight: FontWeight.w700)),
                   subtitle: Text(step.$2, style: const TextStyle(height: 1.4)),
                 ),
               ),

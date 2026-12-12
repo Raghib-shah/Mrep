@@ -31,16 +31,16 @@ function AppRoutes(): JSX.Element {
       <Route path="/login" element={user ? <Navigate to={user.role === 'SUPER_ADMIN' ? '/super-admin' : '/dashboard'} replace /> : <Login />} />
       <Route element={<RequireAuth><Layout /></RequireAuth>}>
         <Route path="/" element={<Navigate to="/dashboard" replace />} />
-        <Route path="/dashboard" element={<Dashboard />} />
+        <Route path="/dashboard" element={<RequireAuth roles={['COMPANY_ADMIN', 'MD', 'GM', 'RSM', 'ASM', 'MR']}><Dashboard /></RequireAuth>} />
         <Route path="/super-admin" element={<RequireAuth roles={['SUPER_ADMIN']}><SuperAdminOverview /></RequireAuth>} />
         <Route path="/companies" element={<RequireAuth roles={['SUPER_ADMIN']}><SuperAdminOverview /></RequireAuth>} />
         <Route path="/employees" element={<RequireAuth roles={['COMPANY_ADMIN', 'GM', 'RSM', 'ASM']}><Employees /></RequireAuth>} />
         <Route path="/doctors" element={<RequireAuth roles={['COMPANY_ADMIN', 'GM', 'RSM', 'ASM']}><DoctorsClinics /></RequireAuth>} />
-        <Route path="/tour-plans" element={<TourPlans />} />
+        <Route path="/tour-plans" element={<RequireAuth roles={['COMPANY_ADMIN', 'MD', 'GM', 'RSM', 'ASM', 'MR']}><TourPlans /></RequireAuth>} />
         <Route path="/attendance" element={<RequireAuth roles={['COMPANY_ADMIN', 'GM', 'RSM', 'ASM']}><Attendance /></RequireAuth>} />
-        <Route path="/visits" element={<Visits />} />
+        <Route path="/visits" element={<RequireAuth roles={['COMPANY_ADMIN', 'MD', 'GM', 'RSM', 'ASM', 'MR']}><Visits /></RequireAuth>} />
         <Route path="/reports" element={<RequireAuth roles={['COMPANY_ADMIN', 'MD', 'GM', 'RSM', 'ASM']}><Reports /></RequireAuth>} />
-        <Route path="/approvals" element={<RequireAuth roles={['COMPANY_ADMIN', 'GM', 'RSM', 'ASM']}><Approvals /></RequireAuth>} />
+        <Route path="/approvals" element={<RequireAuth roles={['SUPER_ADMIN', 'COMPANY_ADMIN', 'GM', 'RSM', 'ASM']}><Approvals /></RequireAuth>} />
         <Route path="/audit-log" element={<RequireAuth roles={['SUPER_ADMIN', 'COMPANY_ADMIN', 'MD']}><AuditLog /></RequireAuth>} />
         <Route path="/settings" element={<RequireAuth roles={['SUPER_ADMIN', 'COMPANY_ADMIN']}><Settings /></RequireAuth>} />
         <Route path="*" element={<Navigate to="/dashboard" replace />} />

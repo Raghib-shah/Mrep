@@ -1,10 +1,19 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { getVisits, reviewVisit } from '../api/service';
+import { useAuth } from '../auth/AuthContext';
 import { Drawer, EmptyState, ErrorState, LoadingSkeleton, PageHeader, StatusChip, Toast } from '../components/ui';
 import type { Visit } from '../types';
 
+const MANAGER_ROLES = ['COMPANY_ADMIN', 'MD', 'GM', 'RSM', 'ASM'];
+
 export default function Visits(): JSX.Element {
+  const { user } = useAuth();
+  // SECURITY-AUDIT fix: the Approve/Reject buttons were shown to every
+  // role, so an MR could approve their own flagged visit from the UI.
+  // The backend also enforces this (role guard + no self-approval), but
+  // the buttons must not be offered to non-managers in the first place.
+  const isManager = !!user && MANAGER_ROLES.includes(user.role);
   const [searchParams, setSearchParams] = useSearchParams();
   const [visits, setVisits] = useState<Visit[]>([]);
   const [loading, setLoading] = useState(true);
@@ -16,7 +25,10 @@ export default function Visits(): JSX.Element {
 
   const load = async () => {
     setLoading(true); setError('');
-    try { setVisits(await getVisits()); }
+    // SECURITY-AUDIT fix: MRs only ever see their own visits, even in the
+    // UI request (the backend enforces this too, but don't ask for
+    // everyone's data in the first place).
+    try { setVisits(await getVisits(undefined, user?.role === 'MR' ? user.id : undefined)); }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not load visits.'); }
     finally { setLoading(false); }
   };
@@ -118,11 +130,15 @@ export default function Visits(): JSX.Element {
               <label htmlFor="reviewNote">Manager note (recorded in the audit log)</label>
               <textarea id="reviewNote" rows={3} placeholder="Optional — e.g. called the clinic, confirmed the visit." value={note} onChange={(e) => setNote(e.target.value)} />
             </div>
-            <div className="btn-row">
-              <button type="button" className="btn btn-teal" onClick={() => void decide('approve')}>Approve (Verified)</button>
-              <button type="button" className="btn btn-secondary" onClick={() => void decide('flag')}>Keep flagged</button>
-              <button type="button" className="btn btn-danger" onClick={() => void decide('reject')}>Reject</button>
-            </div>
+            {isManager ? (
+              <div className="btn-row">
+                <button type="button" className="btn btn-teal" onClick={() => void decide('approve')}>Approve (Verified)</button>
+                <button type="button" className="btn btn-secondary" onClick={() => void decide('flag')}>Keep flagged</button>
+                <button type="button" className="btn btn-danger" onClick={() => void decide('reject')}>Reject</button>
+              </div>
+            ) : (
+              <p style={{ fontSize: 13, color: 'var(--muted)' }}>Only a manager can approve, flag or reject a visit. Your manager has been notified.</p>
+            )}
             <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>
               A visit with mock location active can never become Verified. Raw GPS readings, computed distance,
               accuracy and policy version are stored with this record for later audit.

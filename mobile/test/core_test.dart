@@ -17,7 +17,8 @@ void main() {
         accuracyM: 8,
         timestampUtc: DateTime.utc(2026, 12, 11, 4, 30),
       );
-      final GeofenceCheck check = checkGeofence(reading: reading, clinic: clinic);
+      final GeofenceCheck check =
+          checkGeofence(reading: reading, clinic: clinic);
       expect(check.canStart, isTrue);
       expect(check.distanceM, lessThan(1));
     });
@@ -29,7 +30,8 @@ void main() {
         accuracyM: 8,
         timestampUtc: DateTime.utc(2026, 12, 11, 4, 30),
       );
-      final GeofenceCheck check = checkGeofence(reading: reading, clinic: clinic);
+      final GeofenceCheck check =
+          checkGeofence(reading: reading, clinic: clinic);
       expect(check.canStart, isFalse);
       expect(check.distanceM, greaterThan(40));
       expect(check.guidance, contains('100'));
@@ -43,7 +45,8 @@ void main() {
         accuracyM: 55,
         timestampUtc: DateTime.utc(2026, 12, 11, 4, 30),
       );
-      final GeofenceCheck check = checkGeofence(reading: reading, clinic: clinic);
+      final GeofenceCheck check =
+          checkGeofence(reading: reading, clinic: clinic);
       expect(check.canStart, isFalse);
       expect(check.guidance, contains('open sky'));
     });
@@ -56,26 +59,43 @@ void main() {
         timestampUtc: DateTime.utc(2026, 12, 11, 4, 30),
         mockLocation: true,
       );
-      final GeofenceCheck check = checkGeofence(reading: reading, clinic: clinic);
+      final GeofenceCheck check =
+          checkGeofence(reading: reading, clinic: clinic);
       expect(check.canStart, isFalse);
     });
 
     test('bestReading keeps the most accurate reading (LOC-1)', () {
       final List<GpsReading> readings = <GpsReading>[
-        GpsReading(latitude: 0, longitude: 0, accuracyM: 40, timestampUtc: DateTime.utc(2026, 12, 11)),
-        GpsReading(latitude: 0, longitude: 0, accuracyM: 9, timestampUtc: DateTime.utc(2026, 12, 11)),
-        GpsReading(latitude: 0, longitude: 0, accuracyM: 22, timestampUtc: DateTime.utc(2026, 12, 11)),
+        GpsReading(
+            latitude: 0,
+            longitude: 0,
+            accuracyM: 40,
+            timestampUtc: DateTime.utc(2026, 12, 11)),
+        GpsReading(
+            latitude: 0,
+            longitude: 0,
+            accuracyM: 9,
+            timestampUtc: DateTime.utc(2026, 12, 11)),
+        GpsReading(
+            latitude: 0,
+            longitude: 0,
+            accuracyM: 22,
+            timestampUtc: DateTime.utc(2026, 12, 11)),
       ];
       expect(bestReading(readings).accuracyM, 9);
     });
 
     test('impossible travel (>200 km/h) is implausible', () {
       final GpsReading a = GpsReading(
-        latitude: 24.8130, longitude: 67.0350, accuracyM: 8,
+        latitude: 24.8130,
+        longitude: 67.0350,
+        accuracyM: 8,
         timestampUtc: DateTime.utc(2026, 12, 11, 4, 0),
       );
       final GpsReading b = GpsReading(
-        latitude: 25.8130, longitude: 67.0350, accuracyM: 8,
+        latitude: 25.8130,
+        longitude: 67.0350,
+        accuracyM: 8,
         timestampUtc: DateTime.utc(2026, 12, 11, 4, 10),
       );
       expect(isPlausibleTravel(previous: a, current: b), isFalse);
@@ -160,15 +180,25 @@ void main() {
       );
     });
 
-    test('live verdict vocabulary counts as synced, not failed (Step 4)', () async {
+    test('live verdict vocabulary counts as synced, not failed (Step 4)',
+        () async {
       // HttpApiClient maps POST /sync `results` to lowercase verdicts
       // (verified / duplicate_ignored / ignored_outside_duty / accepted).
       // Only 'rejected' (or a missing verdict) is a failure; a server
       // verdict — even FLAGGED — means the record reached the server.
       final List<OutboxItem> pending = <OutboxItem>[
-        const OutboxItem(clientId: 'v-1', kind: 'visit', payload: <String, dynamic>{'clientId': 'v-1'}),
-        const OutboxItem(clientId: 'a-1', kind: 'attendance', payload: <String, dynamic>{'clientId': 'a-1'}),
-        const OutboxItem(clientId: 't-1', kind: 'tracking', payload: <String, dynamic>{'clientId': 't-1'}),
+        const OutboxItem(
+            clientId: 'v-1',
+            kind: 'visit',
+            payload: <String, dynamic>{'clientId': 'v-1'}),
+        const OutboxItem(
+            clientId: 'a-1',
+            kind: 'attendance',
+            payload: <String, dynamic>{'clientId': 'a-1'}),
+        const OutboxItem(
+            clientId: 't-1',
+            kind: 'tracking',
+            payload: <String, dynamic>{'clientId': 't-1'}),
       ];
       final _LiveVocabularyFakeApi api = _LiveVocabularyFakeApi();
       final SyncResult result = await runSyncStep(pending: pending, api: api);
@@ -176,7 +206,9 @@ void main() {
       expect(result.failedCount, 0);
     });
 
-    test('planned-visit request-review outbox rows go via planned-review, not /sync (Step 6)', () async {
+    test(
+        'planned-visit request-review outbox rows go via planned-review, not /sync (Step 6)',
+        () async {
       final List<OutboxItem> pending = <OutboxItem>[
         const OutboxItem(
           clientId: 'review-1',
@@ -196,10 +228,12 @@ void main() {
       expect(result.syncedCount, 1);
       expect(result.failedCount, 0);
       expect(api.plannedReviews, contains('review-1'));
-      expect(api.syncBatchVisits, isEmpty); // never sent to POST /sync as a visit
+      expect(
+          api.syncBatchVisits, isEmpty); // never sent to POST /sync as a visit
     });
 
-    test('clinic_request outbox rows are sent via requestClinic, not dropped', () async {
+    test('clinic_request outbox rows are sent via requestClinic, not dropped',
+        () async {
       final List<OutboxItem> pending = <OutboxItem>[
         const OutboxItem(
           clientId: 'clinic-1',
@@ -258,8 +292,11 @@ void main() {
 
     test('history has 2 verified + 1 flagged', () {
       final List<Visit> history = SeedData.visitHistory();
-      expect(history.where((Visit v) => v.status == VisitStatus.verified).length, 2);
-      expect(history.where((Visit v) => v.status == VisitStatus.flagged).length, 1);
+      expect(
+          history.where((Visit v) => v.status == VisitStatus.verified).length,
+          2);
+      expect(history.where((Visit v) => v.status == VisitStatus.flagged).length,
+          1);
     });
   });
 }
@@ -268,14 +305,8 @@ class _PlannedReviewFakeApi extends FakeApi {
   final List<String> plannedReviews = <String>[];
 
   @override
-  Future<void> requestPlannedReview({
-    required String doctorId,
-    String? clinicId,
-    String? planEntryId,
-    required String reason,
-    required String clientId,
-  }) async {
-    plannedReviews.add(clientId);
+  Future<void> requestPlannedReview(Map<String, dynamic> payload) async {
+    plannedReviews.add(payload['clientId'] as String? ?? '');
   }
 }
 
@@ -283,9 +314,19 @@ class _ClinicFakeApi extends FakeApi {
   final List<String> clinicRequests = <String>[];
 
   @override
-  Future<ClinicRequest> requestClinic(ClinicRequest request) async {
-    clinicRequests.add(request.clientId);
-    return request;
+  Future<ClinicRequest> requestClinic(Map<String, dynamic> payload) async {
+    clinicRequests.add(payload['clientId'] as String? ?? '');
+    return ClinicRequest(
+      clientId: payload['clientId'] as String? ?? '',
+      doctorName: '',
+      specialization: '',
+      doctorClass: '',
+      clinicName: '',
+      address: '',
+      latitude: 0,
+      longitude: 0,
+      visitingHours: '',
+    );
   }
 }
 
@@ -308,7 +349,8 @@ class _LiveVocabularyFakeApi extends _FakeApiBase {
 /// Minimal fake ApiClient for sync tests — only syncBatch is exercised.
 abstract class _FakeApiBase implements ApiClient {
   @override
-  Future<({AppUser user, String accessToken, String refreshToken})> login(String loginId, String password) =>
+  Future<({AppUser user, String accessToken, String refreshToken})> login(
+          String loginId, String password) =>
       throw UnimplementedError();
   @override
   Future<void> changePassword(String currentPassword, String newPassword) =>
@@ -316,42 +358,78 @@ abstract class _FakeApiBase implements ApiClient {
   @override
   Future<AppUser> getMe() => throw UnimplementedError();
   @override
+  Future<({String deviceId, bool approved})> registerDevice(
+          {required String publicKey,
+          required String attestationToken,
+          required String platform,
+          String keyAlgorithm = 'ES256',
+          String keyStorage = 'software'}) =>
+      throw UnimplementedError();
+  @override
+  Future<RefreshResult> refreshSession() => throw UnimplementedError();
+  @override
+  Future<void> logout() => throw UnimplementedError();
+  @override
   Future<Policy> getPolicy() => throw UnimplementedError();
   @override
   Future<List<Doctor>> getDoctors() => throw UnimplementedError();
   @override
-  Future<List<TourPlanEntry>> getTourPlan(String month) => throw UnimplementedError();
+  Future<List<TourPlanEntry>> getTourPlan(String month) =>
+      throw UnimplementedError();
   @override
   Future<List<Visit>> getVisits() => throw UnimplementedError();
   @override
   Future<AttendanceDay?> getTodayAttendance() => throw UnimplementedError();
   @override
-  Future<AttendanceDay> startDay({required String clientId, required GpsReading reading, required String signature, required String policyVersion}) =>
+  Future<AttendanceDay> startDay(Map<String, dynamic> payload) =>
       throw UnimplementedError();
   @override
-  Future<AttendanceDay> endDay({required String clientId, required GpsReading reading, required String signature}) =>
+  Future<AttendanceDay> endDay(Map<String, dynamic> payload) =>
       throw UnimplementedError();
   @override
-  Future<Visit> startVisit({required String clientId, required String doctorId, required String clinicId, required List<GpsReading> readings, required String signature, String? outsidePlanReason}) =>
+  Future<Visit> startVisit(Map<String, dynamic> payload) =>
       throw UnimplementedError();
   @override
-  Future<Visit> endVisit({required String visitId, required String clientId, required List<GpsReading> readings, required String signature}) =>
+  Future<Visit> endVisit(
+          {required String visitId, required Map<String, dynamic> payload}) =>
       throw UnimplementedError();
   @override
-  Future<void> submitDcr({required String visitId, required Dcr dcr}) => throw UnimplementedError();
-  @override
-  Future<ClinicRequest> requestClinic(ClinicRequest request) => throw UnimplementedError();
-  @override
-  Future<void> requestVisitReview({required String visitId, required String reason}) =>
+  Future<void> submitDcr(
+          {required String visitId, required Map<String, dynamic> payload}) =>
       throw UnimplementedError();
   @override
-  Future<void> requestPlannedReview({required String doctorId, String? clinicId, String? planEntryId, required String reason, required String clientId}) =>
+  Future<ClinicRequest> requestClinic(Map<String, dynamic> payload) =>
       throw UnimplementedError();
   @override
-  Future<Map<String, String>> syncBatch({required List<Map<String, dynamic>> attendance, required List<Map<String, dynamic>> visits, required List<Map<String, dynamic>> dcrs, required List<Map<String, dynamic>> tracking}) =>
+  Future<void> requestVisitReview(
+          {required String visitId, required Map<String, dynamic> payload}) =>
       throw UnimplementedError();
   @override
-  Future<List<AppNotification>> getNotifications() => throw UnimplementedError();
+  Future<void> requestPlannedReview(Map<String, dynamic> payload) =>
+      throw UnimplementedError();
+  @override
+  Future<Map<String, String>> syncBatch(
+          {required List<Map<String, dynamic>> attendance,
+          required List<Map<String, dynamic>> visits,
+          required List<Map<String, dynamic>> dcrs,
+          required List<Map<String, dynamic>> tracking}) =>
+      throw UnimplementedError();
+  @override
+  Future<List<AppNotification>> getNotifications() =>
+      throw UnimplementedError();
+  @override
+  Future<LeaveRequest> applyLeave(Map<String, dynamic> payload) =>
+      throw UnimplementedError();
+  @override
+  Future<List<LeaveRequest>> getMyLeave() => throw UnimplementedError();
+  @override
+  Future<List<LeaveRequest>> getTeamLeave() => throw UnimplementedError();
+  @override
+  Future<LeaveRequest> cancelLeave(String id) => throw UnimplementedError();
+  @override
+  Future<LeaveRequest> decideLeave(String id,
+          {required bool approve, String? reason}) =>
+      throw UnimplementedError();
 }
 
 class FakeApi extends _FakeApiBase {
@@ -367,9 +445,14 @@ class FakeApi extends _FakeApiBase {
     required List<Map<String, dynamic>> tracking,
   }) async {
     callCount++;
-    syncBatchVisits.addAll(visits.map((Map<String, dynamic> r) => r['clientId'] as String? ?? ''));
+    syncBatchVisits.addAll(
+        visits.map((Map<String, dynamic> r) => r['clientId'] as String? ?? ''));
     final Map<String, String> verdicts = <String, String>{};
-    for (final Map<String, dynamic> r in <Map<String, dynamic>>[...attendance, ...visits, ...dcrs]) {
+    for (final Map<String, dynamic> r in <Map<String, dynamic>>[
+      ...attendance,
+      ...visits,
+      ...dcrs
+    ]) {
       final String id = r['clientId'] as String? ?? '';
       seenClientIds.add(id);
       verdicts[id] = 'accepted';

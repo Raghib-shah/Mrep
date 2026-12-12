@@ -1,46 +1,72 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { User } from '../types';
-import { login as apiLogin, logout as apiLogout, changePassword as apiChangePassword, probeApi, isDemoMode } from '../api/service';
+import { login as apiLogin, logout as apiLogout, changePassword as apiChangePassword, probeApi, isDemoMode, getMe, resetSessionCache } from '../api/service';
+import { AUTH_EXPIRED_EVENT } from '../api/client';
 
 interface AuthState {
   user: User | null;
   mustChangePassword: boolean;
   demo: boolean;
   loading: boolean;
-  login: (loginId: string, password: string) => Promise<void>;
+  login: (loginId: string, password: string) => Promise<User>;
   logout: () => Promise<void>;
   changePassword: (current: string, next: string) => Promise<void>;
   clearMustChange: () => void;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
-const USER_KEY = 'mrep.user';
 
 export function AuthProvider({ children }: { children: ReactNode }): JSX.Element {
-  const [user, setUser] = useState<User | null>(() => {
-    try { const raw = localStorage.getItem(USER_KEY); return raw ? (JSON.parse(raw) as User) : null; } catch { return null; }
-  });
+  // SECURITY-AUDIT fix (web F4/F6): the user/role used to come from
+  // localStorage with no server check — anyone could set
+  // mrep.user = {role:'SUPER_ADMIN'} in DevTools and the UI obeyed.
+  // The session is now validated against GET /me on boot, and the user
+  // state only ever comes from the server (or the flag-gated demo login).
+  const [user, setUser] = useState<User | null>(null);
   const [mustChangePassword, setMustChangePassword] = useState(false);
-  const [demo, setDemo] = useState(true);
+  const [demo, setDemo] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    void probeApi().then((live) => { setDemo(!live); setLoading(false); });
+    let cancelled = false;
+    void (async () => {
+      const live = await probeApi();
+      if (cancelled) return;
+      setDemo(!live);
+      if (live) {
+        try {
+          const me = await getMe();
+          if (!cancelled) { setUser(me); setMustChangePassword(me.mustChangePassword ?? false); }
+        } catch {
+          if (!cancelled) setUser(null); // cookie expired/invalid: stay logged out
+        }
+      }
+      if (!cancelled) setLoading(false);
+    })();
+    return () => { cancelled = true; };
   }, []);
 
-  const login = useCallback(async (loginId: string, password: string) => {
+  // A failed refresh anywhere in the app means the session is dead:
+  // drop the user and send them to /login (RequireAuth handles it).
+  useEffect(() => {
+    const onExpired = () => { resetSessionCache(); setUser(null); setMustChangePassword(false); };
+    window.addEventListener(AUTH_EXPIRED_EVENT, onExpired);
+    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired);
+  }, []);
+
+  const login = useCallback(async (loginId: string, password: string): Promise<User> => {
+    resetSessionCache(); // FULL-CHECK: never carry a previous user's cached company id
     const r = await apiLogin(loginId.trim(), password);
     setUser(r.user);
     setMustChangePassword(r.mustChangePassword);
     setDemo(isDemoMode());
-    localStorage.setItem(USER_KEY, JSON.stringify(r.user));
+    return r.user;
   }, []);
 
   const logout = useCallback(async () => {
     await apiLogout();
     setUser(null);
     setMustChangePassword(false);
-    localStorage.removeItem(USER_KEY);
   }, []);
 
   const changePassword = useCallback(async (current: string, next: string) => {

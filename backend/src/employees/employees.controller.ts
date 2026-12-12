@@ -70,7 +70,11 @@ export class EmployeesController {
   @Get() list(@CurrentUser() u: User, @Query() q: Record<string, unknown>) {
     const all = this.store.usersInCompany(u.companyId ?? '').filter(e => u.role === 'SUPER_ADMIN' || this.scope.canSeeEmployee(u, e) || u.id === e.id);
     const filtered = q.role ? all.filter(e => e.role === String(q.role)) : all;
-    return paginate(filtered, parsePage(q).page, parsePage(q).limit);
+    // SECURITY-AUDIT fix: the list previously returned raw user records
+    // including passwordHash (bcrypt) and tempPasswordHash for every
+    // employee in scope — offline-crackable, and the demo passwords are
+    // weak. Strip hashes exactly like GET /employees/:id does.
+    return paginate(filtered.map(e => this.auth.publicUser(e)), parsePage(q).page, parsePage(q).limit);
   }
   @Get(':id') get(@CurrentUser() u: User, @Param('id') id: string) {
     const e = this.store.users.get(id); if (!e) throw notFound('Employee not found');
@@ -108,6 +112,21 @@ export class EmployeesController {
     for (const t of this.store.refreshTokens.values()) if (t.userId === e.id) t.revoked = true;
     for (const d of this.store.devices.values()) if (d.userId === e.id && d.status === 'APPROVED') d.status = 'BLOCKED';
     this.store.audit(e.companyId, u.id, u.role, 'EXIT_APPROVED', 'User', e.id, old, 'EXIT_APPROVED');
+    return this.auth.publicUser(e);
+  }
+  // FULL-CHECK fix: there was no way to reject an exit request — the
+  // employee stayed in EXIT_REQUESTED forever. Rejecting restores the
+  // account to ACTIVE (history/audit kept).
+  @Post(':id/exit-reject') @Roles('COMPANY_ADMIN', 'SUPER_ADMIN') exitReject(@CurrentUser() u: User, @Param('id') id: string, @Body() b: Record<string, unknown>) {
+    const e = this.store.users.get(id); if (!e) throw notFound('Employee not found');
+    if (e.role === 'COMPANY_ADMIN' && u.role !== 'SUPER_ADMIN') throw forbidden('A Company Admin exit must be decided by Super Admin');
+    this.scope.requireSameCompany(u, e.companyId);
+    this.scope.requireNotSelf(u, e.id, 'exit');
+    if (e.state !== 'EXIT_REQUESTED') throw conflict(`Employee is not in EXIT_REQUESTED state (current: ${e.state})`);
+    requireFields(b, ['reason']);
+    const old = e.state; e.state = 'ACTIVE'; e.updatedAt = this.store.now();
+    this.store.audit(e.companyId, u.id, u.role, 'EXIT_REJECTED', 'User', e.id, old, `ACTIVE: ${String(b.reason)}`);
+    this.notifications.notifyManagers(e.companyId ?? '', u.id, 'Exit request rejected', `Exit request for ${e.name} was rejected: ${String(b.reason)}`, 'EXIT');
     return this.auth.publicUser(e);
   }
   @Post(':id/issue-temp-password') @Roles('COMPANY_ADMIN', 'MD', 'GM', 'RSM', 'ASM') async issueTemp(@CurrentUser() u: User, @Param('id') id: string) {

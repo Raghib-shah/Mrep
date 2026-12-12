@@ -9,6 +9,7 @@ import '../state/app_state.dart';
 import '../utils/validators.dart';
 import '../widgets/app_widgets.dart';
 import 'integrity_setup_screens.dart';
+import 'leave_screen.dart';
 import 'login_screen.dart';
 
 /// More tab: Sync status, Profile/Device, Notifications, Battery &
@@ -28,11 +29,35 @@ class MoreScreen extends StatelessWidget {
             leading: CircleAvatar(
               backgroundColor: AppTheme.navy,
               radius: 24,
-              child: Text(user?.initials ?? '?', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+              child: Text(user?.initials ?? '?',
+                  style: const TextStyle(
+                      color: Colors.white, fontWeight: FontWeight.w700)),
             ),
-            title: Text(user?.name ?? '', style: const TextStyle(fontWeight: FontWeight.w700)),
-            subtitle: Text('${user?.role ?? ''} · ${user?.territory ?? ''}\n${user?.companyName ?? ''}'),
+            title: Text(user?.name ?? '',
+                style: const TextStyle(fontWeight: FontWeight.w700)),
+            subtitle: Text(
+                '${user?.role ?? ''} · ${user?.territory ?? ''}\n${user?.companyName ?? ''}'),
             isThreeLine: true,
+          ),
+        ),
+        const SectionTitle('Leave'),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.event_note_outlined,
+                color: AppTheme.teal),
+            title: const Text('Paid Leave / Weather Leave',
+                style: TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: Text(
+              state.onLeaveToday
+                  ? 'You are on ${state.leaveToday!.type.label} today'
+                  : state.isManager && state.teamLeave.isNotEmpty
+                      ? '${state.teamLeave.length} team request(s) waiting for you'
+                      : 'Apply for leave or check your requests',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const LeaveScreen()),
+            ),
           ),
         ),
         const SectionTitle('Sync & data'),
@@ -41,10 +66,15 @@ class MoreScreen extends StatelessWidget {
             children: <Widget>[
               ListTile(
                 leading: Icon(
-                  state.pendingSyncCount > 0 ? Icons.cloud_off_outlined : Icons.cloud_done_outlined,
-                  color: state.pendingSyncCount > 0 ? AppTheme.warning : AppTheme.success,
+                  state.pendingSyncCount > 0
+                      ? Icons.cloud_off_outlined
+                      : Icons.cloud_done_outlined,
+                  color: state.pendingSyncCount > 0
+                      ? AppTheme.warning
+                      : AppTheme.success,
                 ),
-                title: const Text('Sync status', style: TextStyle(fontWeight: FontWeight.w600)),
+                title: const Text('Sync status',
+                    style: TextStyle(fontWeight: FontWeight.w600)),
                 subtitle: Text(
                   state.pendingSyncCount > 0
                       ? '${state.pendingSyncCount} record(s) waiting to sync'
@@ -59,11 +89,13 @@ class MoreScreen extends StatelessWidget {
               ),
               ListTile(
                 leading: const Icon(Icons.notifications_outlined),
-                title: const Text('Notifications', style: TextStyle(fontWeight: FontWeight.w600)),
+                title: const Text('Notifications',
+                    style: TextStyle(fontWeight: FontWeight.w600)),
                 subtitle: Text('${state.notifications.length} notification(s)'),
                 trailing: TextButton(
                   onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(builder: (_) => const NotificationsScreen()),
+                    MaterialPageRoute<void>(
+                        builder: (_) => const NotificationsScreen()),
                   ),
                   child: const Text('View'),
                 ),
@@ -77,36 +109,44 @@ class MoreScreen extends StatelessWidget {
             children: <Widget>[
               ListTile(
                 leading: const Icon(Icons.phone_android),
-                title: const Text('Profile & device', style: TextStyle(fontWeight: FontWeight.w600)),
+                title: const Text('Profile & device',
+                    style: TextStyle(fontWeight: FontWeight.w600)),
                 subtitle: Text(
                   'Device: ${state.deviceApproval.name} · '
                   'Key: ${state.devicePublicKey == null ? 'not created' : 'created'}',
                 ),
                 trailing: TextButton(
                   onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(builder: (_) => const ProfileScreen()),
+                    MaterialPageRoute<void>(
+                        builder: (_) => const ProfileScreen()),
                   ),
                   child: const Text('View'),
                 ),
               ),
               ListTile(
                 leading: const Icon(Icons.battery_std_outlined),
-                title: const Text('Battery & diagnostics', style: TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: const Text('Battery use, tracking interval, GPS and storage'),
+                title: const Text('Battery & diagnostics',
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: const Text(
+                    'Battery use, tracking interval, GPS and storage'),
                 trailing: TextButton(
                   onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(builder: (_) => const DiagnosticsScreen()),
+                    MaterialPageRoute<void>(
+                        builder: (_) => const DiagnosticsScreen()),
                   ),
                   child: const Text('View'),
                 ),
               ),
               ListTile(
                 leading: const Icon(Icons.settings_outlined),
-                title: const Text('First-run setup guide', style: TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: const Text('Battery optimisation for Xiaomi, Oppo, Vivo, Infinix, Tecno, Samsung'),
+                title: const Text('First-run setup guide',
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: const Text(
+                    'Battery optimisation for Xiaomi, Oppo, Vivo, Infinix, Tecno, Samsung'),
                 trailing: TextButton(
                   onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(builder: (_) => const SetupGuideScreen()),
+                    MaterialPageRoute<void>(
+                        builder: (_) => const SetupGuideScreen()),
                   ),
                   child: const Text('Open'),
                 ),
@@ -117,7 +157,8 @@ class MoreScreen extends StatelessWidget {
         const SizedBox(height: 16),
         OutlinedButton(
           onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(builder: (_) => const ChangePasswordScreen()),
+            MaterialPageRoute<void>(
+                builder: (_) => const ChangePasswordScreen()),
           ),
           child: const Text('Change password'),
         ),
@@ -135,8 +176,12 @@ class MoreScreen extends StatelessWidget {
                       : 'Your day data is saved on this phone.',
                 ),
                 actions: <Widget>[
-                  TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
-                  TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Sign out')),
+                  TextButton(
+                      onPressed: () => Navigator.of(ctx).pop(false),
+                      child: const Text('Cancel')),
+                  TextButton(
+                      onPressed: () => Navigator.of(ctx).pop(true),
+                      child: const Text('Sign out')),
                 ],
               ),
             );
@@ -182,7 +227,8 @@ class SyncScreen extends StatelessWidget {
                       state.pendingSyncCount > 0
                           ? '${state.pendingSyncCount} record(s) waiting to sync'
                           : 'All records synced',
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                      style: const TextStyle(
+                          fontSize: 16, fontWeight: FontWeight.w700),
                     ),
                     const SizedBox(height: 4),
                     Text(
@@ -194,13 +240,16 @@ class SyncScreen extends StatelessWidget {
                     const SizedBox(height: 4),
                     const Text(
                       'Offline records are Provisional — they are never shown as Verified until the server judges them.',
-                      style: TextStyle(fontSize: 12, color: AppTheme.muted, height: 1.4),
+                      style: TextStyle(
+                          fontSize: 12, color: AppTheme.muted, height: 1.4),
                     ),
                     const SizedBox(height: 12),
                     ElevatedButton(
                       onPressed: () async {
                         await state.syncNow();
-                        if (context.mounted) showAppSnack(context, 'Sync requested. Records upload in order, with retry.');
+                        if (context.mounted)
+                          showAppSnack(context,
+                              'Sync requested. Records upload in order, with retry.');
                       },
                       child: const Text('Sync now'),
                     ),
@@ -210,12 +259,14 @@ class SyncScreen extends StatelessWidget {
             ),
             const SectionTitle('Records'),
             if (visits.isEmpty)
-              const EmptyState(icon: Icons.cloud_done_outlined, message: 'No records yet.')
+              const EmptyState(
+                  icon: Icons.cloud_done_outlined, message: 'No records yet.')
             else
               ...visits.map(
                 (Visit v) => Card(
                   child: ListTile(
-                    title: Text(v.doctor.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                    title: Text(v.doctor.name,
+                        style: const TextStyle(fontWeight: FontWeight.w600)),
                     subtitle: Text(
                       '${formatDate(v.startedAtUtc.toLocal())} ${formatClock(v.startedAtUtc.toLocal())} · ${v.status.label}',
                     ),
@@ -239,19 +290,26 @@ class NotificationsScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Notifications')),
       body: state.notifications.isEmpty
-          ? const EmptyState(icon: Icons.notifications_none, message: 'No notifications.')
+          ? const EmptyState(
+              icon: Icons.notifications_none, message: 'No notifications.')
           : ListView(
               padding: const EdgeInsets.all(16),
-              children: state.notifications.map(
-                (AppNotification n) => Card(
-                  child: ListTile(
-                    leading: const Icon(Icons.notifications_outlined, color: AppTheme.teal),
-                    title: Text(n.title, style: const TextStyle(fontWeight: FontWeight.w600)),
-                    subtitle: Text('${n.body}\n${formatDate(n.createdAtUtc.toLocal())} ${formatClock(n.createdAtUtc.toLocal())}'),
-                    isThreeLine: true,
-                  ),
-                ),
-              ).toList(),
+              children: state.notifications
+                  .map(
+                    (AppNotification n) => Card(
+                      child: ListTile(
+                        leading: const Icon(Icons.notifications_outlined,
+                            color: AppTheme.teal),
+                        title: Text(n.title,
+                            style:
+                                const TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: Text(
+                            '${n.body}\n${formatDate(n.createdAtUtc.toLocal())} ${formatClock(n.createdAtUtc.toLocal())}'),
+                        isThreeLine: true,
+                      ),
+                    ),
+                  )
+                  .toList(),
             ),
     );
   }
@@ -276,7 +334,9 @@ class ProfileScreen extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Text(user?.name ?? '', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                  Text(user?.name ?? '',
+                      style: const TextStyle(
+                          fontSize: 18, fontWeight: FontWeight.w700)),
                   Text('${user?.role ?? ''} · ${user?.territory ?? ''}'),
                   Text(user?.companyName ?? ''),
                   Text('Login ID: ${user?.loginId ?? ''}'),
@@ -284,7 +344,8 @@ class ProfileScreen extends StatelessWidget {
                   const Text(
                     'One user = one phone. If you change phones, your manager must approve the new phone '
                     'and the old phone is removed at once.',
-                    style: TextStyle(fontSize: 12, color: AppTheme.muted, height: 1.4),
+                    style: TextStyle(
+                        fontSize: 12, color: AppTheme.muted, height: 1.4),
                   ),
                 ],
               ),
@@ -298,12 +359,20 @@ class ProfileScreen extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   _row('Approval', state.deviceApproval.name.toUpperCase()),
-                  _row('Device key', state.devicePublicKey == null ? 'Not created' : 'Created (hardware keystore / Secure Enclave on device; stub on desktop)'),
-                  _row('Attestation', 'Play Integrity / App Attest (stub in demo)'),
-                  _row('Integrity', state.lastIntegrity?.shortReason ?? 'Not checked yet'),
+                  _row(
+                      'Device key',
+                      state.devicePublicKey == null
+                          ? 'Not created'
+                          : 'Created (hardware keystore / Secure Enclave on device; stub on desktop)'),
+                  _row('Attestation',
+                      'Play Integrity / App Attest (stub in demo)'),
+                  _row('Integrity',
+                      state.lastIntegrity?.shortReason ?? 'Not checked yet'),
                   _row('Policy version', state.policy.version),
-                  _row('Duty window', '${state.policy.dutyStart}–${state.policy.dutyEnd}, grace ${state.policy.graceMinutes} min'),
-                  _row('Geofence / accuracy', '${state.policy.geofenceRadiusM} m / ${state.policy.maxGpsAccuracyM} m'),
+                  _row('Duty window',
+                      '${state.policy.dutyStart}–${state.policy.dutyEnd}, grace ${state.policy.graceMinutes} min'),
+                  _row('Geofence / accuracy',
+                      '${state.policy.geofenceRadiusM} m / ${state.policy.maxGpsAccuracyM} m'),
                   _row('Min. visit', '${state.policy.minVisitMinutes} min'),
                 ],
               ),
@@ -312,9 +381,15 @@ class ProfileScreen extends StatelessWidget {
           const SizedBox(height: 16),
           OutlinedButton(
             onPressed: () async {
-              final bool clean = await context.read<AppState>().runIntegrityCheck();
+              final bool clean =
+                  await context.read<AppState>().runIntegrityCheck();
               if (context.mounted) {
-                showAppSnack(context, clean ? 'Device checks passed.' : 'Integrity check failed — see the guidance screen.', isError: !clean);
+                showAppSnack(
+                    context,
+                    clean
+                        ? 'Device checks passed.'
+                        : 'Integrity check failed — see the guidance screen.',
+                    isError: !clean);
               }
             },
             child: const Text('Run integrity check'),
@@ -329,8 +404,13 @@ class ProfileScreen extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            SizedBox(width: 130, child: Text(label, style: const TextStyle(color: AppTheme.muted))),
-            Expanded(child: Text(value, style: const TextStyle(fontWeight: FontWeight.w500))),
+            SizedBox(
+                width: 130,
+                child:
+                    Text(label, style: const TextStyle(color: AppTheme.muted))),
+            Expanded(
+                child: Text(value,
+                    style: const TextStyle(fontWeight: FontWeight.w500))),
           ],
         ),
       );
@@ -350,8 +430,12 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
   @override
   Widget build(BuildContext context) {
     final AppState state = context.watch<AppState>();
-    final ({int intervalMinutes, bool eventsOnly, bool essentialsOnly, String note}) policy =
-        batteryTrackingPolicy(_battery);
+    final ({
+      int intervalMinutes,
+      bool eventsOnly,
+      bool essentialsOnly,
+      String note
+    }) policy = batteryTrackingPolicy(_battery);
     return Scaffold(
       appBar: AppBar(title: const Text('Battery & diagnostics')),
       body: ListView(
@@ -363,22 +447,32 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  const Text('Battery', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                  const Text('Battery',
+                      style:
+                          TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                   const SizedBox(height: 8),
-                  Text('Battery level: $_battery% (demo slider — on a real phone this reads the OS battery).'),
+                  Text(
+                      'Battery level: $_battery% (demo slider — on a real phone this reads the OS battery).'),
                   Slider(
                     value: _battery.toDouble(),
                     min: 1,
                     max: 100,
                     divisions: 99,
                     label: '$_battery%',
-                    onChanged: (double v) => setState(() => _battery = v.round()),
+                    onChanged: (double v) =>
+                        setState(() => _battery = v.round()),
                   ),
-                  Text(policy.note, style: const TextStyle(color: AppTheme.muted)),
+                  Text(policy.note,
+                      style: const TextStyle(color: AppTheme.muted)),
                   const SizedBox(height: 8),
-                  Text('Tracking interval: ${policy.intervalMinutes == 0 ? 'events only' : '${policy.intervalMinutes} min'}'),
-                  if (policy.eventsOnly) const Text('Only attendance and visit events are recorded at this level.'),
-                  if (policy.essentialsOnly) const Text('Only essential actions run — please charge your phone.'),
+                  Text(
+                      'Tracking interval: ${policy.intervalMinutes == 0 ? 'events only' : '${policy.intervalMinutes} min'}'),
+                  if (policy.eventsOnly)
+                    const Text(
+                        'Only attendance and visit events are recorded at this level.'),
+                  if (policy.essentialsOnly)
+                    const Text(
+                        'Only essential actions run — please charge your phone.'),
                 ],
               ),
             ),
@@ -390,11 +484,16 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  _row('Mode', 'Periodic during duty (every ${state.policy.trackingIntervalMinutes} min)'),
-                  _row('High-accuracy GPS', '10–15 s bursts only at Start/End Day and Start/End Visit'),
-                  _row('Background', 'Android: foreground service with "Tracking is ON" notification. iOS: significant-change + region monitoring.'),
-                  _row('Upload', 'Readings are batched and compressed, not sent one by one.'),
-                  _row('Outside duty', 'Location data outside the duty window is ignored by the server.'),
+                  _row('Mode',
+                      'Periodic during duty (every ${state.policy.trackingIntervalMinutes} min)'),
+                  _row('High-accuracy GPS',
+                      '10–15 s bursts only at Start/End Day and Start/End Visit'),
+                  _row('Background',
+                      'Android: foreground service with "Tracking is ON" notification. iOS: significant-change + region monitoring.'),
+                  _row('Upload',
+                      'Readings are batched and compressed, not sent one by one.'),
+                  _row('Outside duty',
+                      'Location data outside the duty window is ignored by the server.'),
                 ],
               ),
             ),
@@ -407,10 +506,15 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   _row('Version', AppConfig.appVersion),
-                  _row('API', state.demoMode ? 'Demo mode (seed data)' : AppConfig.apiUrl),
+                  _row(
+                      'API',
+                      state.demoMode
+                          ? 'Demo mode (seed data)'
+                          : AppConfig.apiUrl),
                   _row('Pending sync', '${state.pendingSyncCount} record(s)'),
                   _row('Policy', state.policy.version),
-                  _row('Storage', 'Local SQLite (mrep.db) + outbox queue. Photos are resized before upload.'),
+                  _row('Storage',
+                      'Local SQLite (mrep.db) + outbox queue. Photos are resized before upload.'),
                 ],
               ),
             ),
@@ -431,8 +535,13 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            SizedBox(width: 130, child: Text(label, style: const TextStyle(color: AppTheme.muted))),
-            Expanded(child: Text(value, style: const TextStyle(fontWeight: FontWeight.w500))),
+            SizedBox(
+                width: 130,
+                child:
+                    Text(label, style: const TextStyle(color: AppTheme.muted))),
+            Expanded(
+                child: Text(value,
+                    style: const TextStyle(fontWeight: FontWeight.w500))),
           ],
         ),
       );

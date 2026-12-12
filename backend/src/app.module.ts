@@ -28,9 +28,10 @@ import { ATTESTATION_PROVIDER, NOTIFICATION_PROVIDER, OTP_PROVIDER_TOKEN, STORAG
 import { StubStorageProvider } from './providers/storage.provider';
 import { UploadsController } from './uploads/uploads.controller';
 import { HealthController } from './health/health.controller';
+import { LeaveController } from './leave/leave.controller';
 
 @Module({
-  controllers: [AuthController, CompaniesController, EmployeesController, DevicesController, DoctorsController, TourPlansController, AttendanceController, VisitsController, SyncController, TrackingController, ReportsController, DashboardController, AuditController, NotificationsController, UploadsController, HealthController],
+  controllers: [AuthController, CompaniesController, EmployeesController, DevicesController, DoctorsController, TourPlansController, AttendanceController, VisitsController, SyncController, TrackingController, ReportsController, DashboardController, AuditController, NotificationsController, UploadsController, HealthController, LeaveController],
   providers: [
     // Store is a factory: live Postgres (PgStore) when DATABASE_URL is set,
     // otherwise the in-memory Store (dev/tests without Postgres).

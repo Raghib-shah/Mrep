@@ -6,7 +6,9 @@ import '../utils/validators.dart';
 import '../widgets/app_widgets.dart';
 
 /// Login (ACC-5). Demo logins from CONTRACT.md: mr.ali / mr.sara / mr.bilal
-/// with Mr@123. When the API is unreachable the app enters Demo mode
+/// (demo mode needs no password — see SeedData). When the API is unreachable
+/// the app enters Demo mode on local seed data; a wrong password against the
+/// real API never enters demo mode.
 /// automatically and says so on screen.
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -84,7 +86,8 @@ class _LoginScreenState extends State<LoginScreen> {
                     labelText: 'Password',
                     prefixIcon: const Icon(Icons.lock_outline),
                     suffixIcon: IconButton(
-                      icon: Icon(_obscure ? Icons.visibility_off : Icons.visibility),
+                      icon: Icon(
+                          _obscure ? Icons.visibility_off : Icons.visibility),
                       onPressed: () => setState(() => _obscure = !_obscure),
                     ),
                   ),
@@ -116,7 +119,8 @@ class _LoginScreenState extends State<LoginScreen> {
                   const SizedBox(height: 16),
                   Text(
                     state.error!,
-                    style: const TextStyle(color: Color(0xFFDC2626), fontSize: 13),
+                    style:
+                        const TextStyle(color: Color(0xFFDC2626), fontSize: 13),
                   ),
                 ],
                 const SizedBox(height: 32),
@@ -126,16 +130,21 @@ class _LoginScreenState extends State<LoginScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        Text('Demo accounts (Nova Pharma)', style: TextStyle(fontWeight: FontWeight.w700)),
+                        Text('Demo accounts (Nova Pharma)',
+                            style: TextStyle(fontWeight: FontWeight.w700)),
                         SizedBox(height: 8),
-                        Text('mr.ali / Mr@123 — Ali Khan, Clifton/Defence'),
-                        Text('mr.sara / Mr@123 — Sara Malik, Gulshan'),
-                        Text('mr.bilal / Mr@123 — Bilal Hussain, Saddar/Korangi'),
+                        // SECURITY-AUDIT fix: demo passwords were printed
+                        // here and shipped in the APK. Demo mode needs no
+                        // password — enter a login ID to preview that role.
+                        Text('mr.ali — Ali Khan, Clifton/Defence'),
+                        Text('mr.sara — Sara Malik, Gulshan'),
+                        Text('mr.bilal — Bilal Hussain, Saddar/Korangi'),
                         SizedBox(height: 8),
                         Text(
                           'If the server is unreachable the app runs in Demo mode on this data. '
-                          'Demo passwords must be changed on first login in real use.',
-                          style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                          'Demo logins need no password; real accounts always sign in on the server.',
+                          style:
+                              TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                         ),
                       ],
                     ),
@@ -181,10 +190,14 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
     final bool ok = await state.changePassword(_current.text, _next.text);
     if (!mounted) return;
     if (ok) {
-      showAppSnack(context, 'Password changed. Your temporary password no longer works.');
+      // Password change revokes the session server-side; AppState has
+      // cleared it, so popping lands on the login screen.
+      showAppSnack(context,
+          'Password changed. Please sign in again with your new password.');
       Navigator.of(context).pop();
     } else {
-      showAppSnack(context, state.error ?? 'Could not change password.', isError: true);
+      showAppSnack(context, state.error ?? 'Could not change password.',
+          isError: true);
     }
   }
 
@@ -214,7 +227,8 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
               const SizedBox(height: 16),
               TextFormField(
                 controller: _current,
-                decoration: const InputDecoration(labelText: 'Current / temporary password'),
+                decoration: const InputDecoration(
+                    labelText: 'Current / temporary password'),
                 obscureText: true,
                 validator: validatePassword,
               ),
@@ -223,7 +237,8 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
                 controller: _next,
                 decoration: const InputDecoration(
                   labelText: 'New password',
-                  helperText: 'At least 8 characters, with upper, lower and a digit.',
+                  helperText:
+                      'At least 8 characters, with upper, lower and a digit.',
                 ),
                 obscureText: true,
                 validator: validateNewPassword,
@@ -231,7 +246,8 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
               const SizedBox(height: 16),
               TextFormField(
                 controller: _confirm,
-                decoration: const InputDecoration(labelText: 'Confirm new password'),
+                decoration:
+                    const InputDecoration(labelText: 'Confirm new password'),
                 obscureText: true,
                 validator: (String? v) =>
                     v == _next.text ? null : 'Passwords do not match',

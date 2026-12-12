@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { decideJoiner, exitRequest, getDeviceRequests, getEmployees, getJoinerRequests, suspendEmployee, decideDevice } from '../api/service';
+import { decideJoiner, exitRequest, getCompanies, getDeviceRequests, getEmployees, getJoinerRequests, requestJoiner, suspendEmployee, decideDevice, karachiToday, type JoinerCredentials } from '../api/service';
+import { useAuth } from '../auth/AuthContext';
 import { EmptyState, ErrorState, LoadingSkeleton, Modal, PageHeader, StatusChip, Toast } from '../components/ui';
 import type { DeviceRequest, Employee, JoinerRequest } from '../types';
 
 type Tab = 'employees' | 'joiners' | 'devices';
 
 export default function Employees(): JSX.Element {
+  const { user } = useAuth();
   const [tab, setTab] = useState<Tab>('employees');
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [joiners, setJoiners] = useState<JoinerRequest[]>([]);
@@ -16,13 +18,24 @@ export default function Employees(): JSX.Element {
   const [search, setSearch] = useState('');
   const [exitFor, setExitFor] = useState<Employee | null>(null);
   const [exitReason, setExitReason] = useState('Resignation');
-  const [exitLastDay, setExitLastDay] = useState('2026-12-31');
+  const [exitLastDay, setExitLastDay] = useState(karachiToday());
+  const [suspendFor, setSuspendFor] = useState<Employee | null>(null);
+  const [suspendReason, setSuspendReason] = useState('');
+  const [joinerOpen, setJoinerOpen] = useState(false);
+  const [credentials, setCredentials] = useState<JoinerCredentials | null>(null);
+  const [companyLine, setCompanyLine] = useState('');
+  const [joinerForm, setJoinerForm] = useState({ name: '', phone: '', role: 'MR', territory: '', joiningDate: karachiToday(), managerId: '' });
 
   const load = async () => {
     setLoading(true); setError('');
     try {
       const [e, j, d] = await Promise.all([getEmployees(), getJoinerRequests(), getDeviceRequests()]);
       setEmployees(e); setJoiners(j); setDevices(d);
+      try {
+        const companies = await getCompanies();
+        const mine = companies.find((c) => c.id === user?.companyId) ?? companies[0];
+        if (mine) setCompanyLine(`${mine.name} · ${mine.users} of ${mine.userLimit} plan seats used. `);
+      } catch { /* header stays generic */ }
     } catch (err) { setError(err instanceof Error ? err.message : 'Could not load employees.'); }
     finally { setLoading(false); }
   };
@@ -36,9 +49,29 @@ export default function Employees(): JSX.Element {
     e.name.toLowerCase().includes(search.toLowerCase()) || e.territory.toLowerCase().includes(search.toLowerCase()) || e.loginId.includes(search.toLowerCase()),
   ), [employees, search]);
 
-  const act = async (fn: () => Promise<void>, msg: string) => {
+  const act = async (fn: () => Promise<unknown>, msg: string) => {
     try { await fn(); await load(); showToast(msg); }
     catch (e) { setError(e instanceof Error ? e.message : 'Action failed.'); }
+  };
+  const approveJoiner = async (id: string, name: string) => {
+    try {
+      const creds = await decideJoiner(id, true);
+      await load();
+      if (creds) setCredentials(creds);
+      else showToast(`Approved — account for ${name} created.`);
+    } catch (e) { setError(e instanceof Error ? e.message : 'Action failed.'); }
+  };
+  const submitSuspend = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!suspendFor) return;
+    await act(() => suspendEmployee(suspendFor.id, suspendReason.trim()), `${suspendFor.name} suspended — login, sessions and tracking stopped.`);
+    setSuspendFor(null); setSuspendReason('');
+  };
+  const submitJoiner = async (e: FormEvent) => {
+    e.preventDefault();
+    await act(() => requestJoiner({ ...joinerForm, managerId: joinerForm.managerId || undefined }), `Joiner request submitted for ${joinerForm.name}. Head Office approval required.`);
+    setJoinerOpen(false);
+    setJoinerForm({ name: '', phone: '', role: 'MR', territory: '', joiningDate: karachiToday(), managerId: '' });
   };
 
   const submitExit = async (e: FormEvent) => {
@@ -50,7 +83,7 @@ export default function Employees(): JSX.Element {
 
   return (
     <div>
-      <PageHeader title="Employees" sub="Nova Pharma (Pvt) Ltd · 6 of 50 plan seats used. Joiner requests, device approvals, suspension and exit." />
+      <PageHeader title="Employees" sub={`${companyLine}Joiner requests, device approvals, suspension and exit.`} actions={<button type="button" className="btn btn-primary" onClick={() => setJoinerOpen(true)}>Request joiner</button>} />
       {error ? <ErrorState message={error} onRetry={() => void load()} /> : null}
       <div className="tabs" role="tablist">
         <button type="button" role="tab" aria-selected={tab === 'employees'} className={`tab${tab === 'employees' ? ' active' : ''}`} onClick={() => setTab('employees')}>Employees ({employees.length})</button>
@@ -77,8 +110,8 @@ export default function Employees(): JSX.Element {
                     <td><StatusChip status={e.todayStatus} /></td>
                     <td>
                       <div className="btn-row">
-                        {e.state === 'ACTIVE' ? <button type="button" className="btn btn-secondary btn-sm" onClick={() => void act(() => suspendEmployee(e.id), `${e.name} suspended — login, sessions and tracking stopped.`)}>Suspend</button> : null}
-                        {e.state === 'ACTIVE' || e.state === 'SUSPENDED' ? <button type="button" className="btn btn-secondary btn-sm" onClick={() => setExitFor(e)}>Exit…</button> : null}
+                        {e.state === 'ACTIVE' ? <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSuspendFor(e)}>Suspend</button> : null}
+                        {e.state === 'ACTIVE' || e.state === 'SUSPENDED' || e.state === 'SCHEDULED' ? <button type="button" className="btn btn-secondary btn-sm" onClick={() => setExitFor(e)}>Exit…</button> : null}
                         {e.state === 'SUSPENDED' ? <span className="meta">Head Office decides restore or exit (7-day reminder).</span> : null}
                       </div>
                     </td>
@@ -108,7 +141,7 @@ export default function Employees(): JSX.Element {
                     <td>
                       {j.status === 'PENDING' ? (
                         <div className="btn-row">
-                          <button type="button" className="btn btn-teal btn-sm" onClick={() => void act(() => decideJoiner(j.id, true), `Approved — account for ${j.name} created. Give them the login ID and temporary password.`)}>Approve</button>
+                          <button type="button" className="btn btn-teal btn-sm" onClick={() => void approveJoiner(j.id, j.name)}>Approve</button>
                           <button type="button" className="btn btn-danger btn-sm" onClick={() => void act(() => decideJoiner(j.id, false, 'Rejected by Head Office.'), `Joiner request for ${j.name} rejected.`)}>Reject</button>
                         </div>
                       ) : <StatusChip status={j.status} />}
@@ -168,6 +201,59 @@ export default function Employees(): JSX.Element {
               <button type="button" className="btn btn-secondary" onClick={() => setExitFor(null)}>Cancel</button>
             </div>
           </form>
+        </Modal>
+      ) : null}
+      {suspendFor ? (
+        <Modal title={`Suspend — ${suspendFor.name}`} sub="Login, sessions and tracking stop at once. History is kept; Head Office decides restore or exit." onClose={() => setSuspendFor(null)}>
+          <form onSubmit={submitSuspend}>
+            <div className="field"><label htmlFor="suspendReason">Reason (required, audited)</label>
+              <input id="suspendReason" value={suspendReason} onChange={(e) => setSuspendReason(e.target.value)} required />
+            </div>
+            <div className="btn-row">
+              <button type="submit" className="btn btn-primary">Suspend employee</button>
+              <button type="button" className="btn btn-secondary" onClick={() => setSuspendFor(null)}>Cancel</button>
+            </div>
+          </form>
+        </Modal>
+      ) : null}
+
+      {joinerOpen ? (
+        <Modal title="Request joiner" sub="Head Office approves. On approval the account is created (Scheduled until the joining date) with a one-time temporary password valid 48 hours." onClose={() => setJoinerOpen(false)}>
+          <form onSubmit={submitJoiner}>
+            <div className="form-grid">
+              <div className="field"><label htmlFor="jName">Full name</label><input id="jName" value={joinerForm.name} onChange={(e) => setJoinerForm({ ...joinerForm, name: e.target.value })} required /></div>
+              <div className="field"><label htmlFor="jPhone">Phone</label><input id="jPhone" value={joinerForm.phone} onChange={(e) => setJoinerForm({ ...joinerForm, phone: e.target.value })} required /></div>
+              <div className="field"><label htmlFor="jRole">Role</label>
+                <select id="jRole" value={joinerForm.role} onChange={(e) => setJoinerForm({ ...joinerForm, role: e.target.value })}>
+                  <option>MR</option><option>ASM</option><option>RSM</option><option>GM</option><option>MD</option>
+                </select>
+              </div>
+              <div className="field"><label htmlFor="jTerritory">Territory</label><input id="jTerritory" value={joinerForm.territory} onChange={(e) => setJoinerForm({ ...joinerForm, territory: e.target.value })} /></div>
+              <div className="field"><label htmlFor="jJoining">Joining date</label><input id="jJoining" type="date" value={joinerForm.joiningDate} onChange={(e) => setJoinerForm({ ...joinerForm, joiningDate: e.target.value })} required /></div>
+              <div className="field"><label htmlFor="jManager">Reports to</label>
+                <select id="jManager" value={joinerForm.managerId} onChange={(e) => setJoinerForm({ ...joinerForm, managerId: e.target.value })}>
+                  <option value="">— default —</option>
+                  {employees.filter((e) => e.role !== 'MR').map((e) => <option key={e.id} value={e.id}>{e.name} ({e.role})</option>)}
+                </select>
+              </div>
+            </div>
+            <div className="btn-row">
+              <button type="submit" className="btn btn-primary">Submit joiner request</button>
+              <button type="button" className="btn btn-secondary" onClick={() => setJoinerOpen(false)}>Cancel</button>
+            </div>
+          </form>
+        </Modal>
+      ) : null}
+
+      {credentials ? (
+        <Modal title="New employee credentials — shown once" sub="Give these to the employee yourself. The temporary password works once, expires in 48 hours, and must be changed at first login. It is not shown again." onClose={() => setCredentials(null)}>
+          <dl className="kv">
+            <dt>Login ID</dt><dd><strong>{credentials.loginId}</strong></dd>
+            <dt>Temporary password</dt><dd><strong>{credentials.tempPassword}</strong></dd>
+          </dl>
+          <div className="btn-row" style={{ marginTop: 16 }}>
+            <button type="button" className="btn btn-primary" onClick={() => setCredentials(null)}>Done</button>
+          </div>
         </Modal>
       ) : null}
       {toast ? <Toast message={toast} /> : null}

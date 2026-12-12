@@ -1,16 +1,18 @@
 import { Injectable } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
+import * as crypto from 'crypto';
 import * as jwt from 'jsonwebtoken';
 import { Store } from '../store/store';
 import type { User } from '../store/types';
 import { badRequest, conflict, locked, notFound, unauthorized } from '../common/errors';
 import { NotificationsService } from '../notifications/notifications.service';
+import { JWT_ACCESS_SECRET, JWT_REFRESH_SECRET, JWT_ALGORITHM } from '../common/secrets';
+import { REFRESH_TOKEN_TTL_DAYS, REFRESH_TOKEN_TTL_MS } from '../common/session';
 
-const ACCESS_SECRET = () => process.env.JWT_ACCESS_SECRET || 'dev-access-secret-change-me-32-chars';
-const REFRESH_SECRET = () => process.env.JWT_REFRESH_SECRET || 'dev-refresh-secret-change-me-32-chars';
 export const MAX_FAILED_ATTEMPTS = 5;
 export const LOCK_MINUTES = 15;
 export const TEMP_PASSWORD_TTL_HOURS = 48;
+export { REFRESH_TOKEN_TTL_DAYS };
 
 @Injectable()
 export class AuthService {
@@ -18,15 +20,22 @@ export class AuthService {
   async hash(pw: string): Promise<string> { return bcrypt.hash(pw, 10); }
   async compare(pw: string, hash: string): Promise<boolean> { return bcrypt.compare(pw, hash); }
   generateTempPassword(): string {
+    // SECURITY-AUDIT fix: Math.random() is NOT cryptographically secure —
+    // a temp password drawn from it is predictable. Use crypto.randomInt.
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789@#';
-    let s = ''; for (let i = 0; i < 10; i++) s += chars[Math.floor(Math.random() * chars.length)];
+    let s = '';
+    for (let i = 0; i < 10; i++) s += chars[crypto.randomInt(chars.length)];
     return s;
   }
   signTokens(user: User): { accessToken: string; refreshToken: string } {
-    const payload = { sub: user.id, loginId: user.loginId, role: user.role, companyId: user.companyId };
-    const accessToken = jwt.sign(payload, ACCESS_SECRET(), { expiresIn: '15m' });
-    const refreshToken = jwt.sign({ ...payload, kind: 'refresh' }, REFRESH_SECRET(), { expiresIn: '7d' });
-    this.store.refreshTokens.set(refreshToken, { token: refreshToken, userId: user.id, expiresAt: new Date(Date.now() + 7 * 86400000).toISOString(), revoked: false });
+    // SECURITY-AUDIT fix: every token carries a unique jti. JWT `iat`
+    // has 1-second resolution, so two tokens minted in the same second
+    // were byte-identical — a "rotated" refresh token could equal the old
+    // one, and the new Map entry silently un-revoked the old token.
+    const payload = { sub: user.id, loginId: user.loginId, role: user.role, companyId: user.companyId, jti: crypto.randomUUID() };
+    const accessToken = jwt.sign(payload, JWT_ACCESS_SECRET, { algorithm: JWT_ALGORITHM, expiresIn: '15m' });
+    const refreshToken = jwt.sign({ ...payload, kind: 'refresh', jti: crypto.randomUUID() }, JWT_REFRESH_SECRET, { algorithm: JWT_ALGORITHM, expiresIn: `${REFRESH_TOKEN_TTL_DAYS}d` });
+    this.store.refreshTokens.set(refreshToken, { token: refreshToken, userId: user.id, expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS).toISOString(), revoked: false });
     return { accessToken, refreshToken };
   }
   publicUser(user: User): Record<string, unknown> {
@@ -67,21 +76,52 @@ export class AuthService {
   }
   async refresh(refreshToken: string): Promise<{ accessToken: string; refreshToken: string }> {
     const stored = this.store.refreshTokens.get(refreshToken);
-    if (!stored || stored.revoked || new Date(stored.expiresAt).getTime() < Date.now()) throw unauthorized('Invalid or expired refresh token');
+    if (!stored) throw unauthorized('Invalid or expired refresh token');
+    if (stored.revoked || new Date(stored.expiresAt).getTime() < Date.now()) {
+      // SECURITY-AUDIT fix: refresh-token reuse detection. A revoked token
+      // should never be presented again — if it is, the token was likely
+      // stolen and replayed. Treat it as a compromise: revoke EVERY refresh
+      // token for the user so the thief's session dies too, and audit it.
+      if (stored.revoked) {
+        for (const t of this.store.refreshTokens.values()) {
+          if (t.userId === stored.userId) t.revoked = true;
+        }
+        this.store.audit(null, stored.userId, undefined, 'REFRESH_TOKEN_REUSE', 'User', stored.userId);
+      }
+      throw unauthorized('Invalid or expired refresh token');
+    }
     let payload: { sub: string };
-    try { payload = jwt.verify(refreshToken, REFRESH_SECRET()) as { sub: string }; } catch { throw unauthorized('Invalid refresh token'); }
+    try { payload = jwt.verify(refreshToken, JWT_REFRESH_SECRET, { algorithms: [JWT_ALGORITHM] }) as { sub: string }; } catch { throw unauthorized('Invalid refresh token'); }
     const user = this.store.users.get(payload.sub);
-    if (!user) throw unauthorized('User not found');
+    if (!user || stored.userId !== payload.sub) { stored.revoked = true; throw unauthorized('User not found'); }
+    // Persistent login (180d rotating refresh) must still end at once
+    // when the account or company is disabled: a refresh presented for
+    // a suspended/archived/exit-approved user or a suspended company is
+    // rejected AND the presented token is revoked, so it cannot be
+    // replayed if the account is later re-enabled.
+    const company = user.companyId ? this.store.companies.get(user.companyId) : undefined;
+    if (company && company.status === 'SUSPENDED') { stored.revoked = true; throw unauthorized('Company is suspended'); }
+    if (user.state === 'SUSPENDED' || user.state === 'ARCHIVED' || user.state === 'EXIT_APPROVED') {
+      stored.revoked = true;
+      throw unauthorized('Account is not active');
+    }
     stored.revoked = true; // rotating refresh (CONTRACT)
     return this.signTokens(user);
   }
   async changePassword(user: User, oldPassword: string, newPassword: string): Promise<void> {
-    if (!newPassword || newPassword.length < 8) throw badRequest('New password must be at least 8 characters');
+    // SECURITY-AUDIT fix: password policy is now enforced server-side
+    // (it was only a client-side length check). Minimum 8 chars with at
+    // least one letter and one digit.
+    if (!newPassword || newPassword.length < 8 || !/[A-Za-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) throw badRequest('New password must be at least 8 characters and contain at least one letter and one digit');
     const ok = (await this.compare(oldPassword, user.passwordHash)) || (user.tempPasswordHash && !user.tempPasswordUsed && user.tempPasswordExpiresAt && new Date(user.tempPasswordExpiresAt).getTime() > Date.now() && (await this.compare(oldPassword, user.tempPasswordHash)));
     if (!ok) throw unauthorized('Current password is incorrect');
     user.passwordHash = await this.hash(newPassword);
     user.tempPasswordHash = null; user.tempPasswordExpiresAt = null; user.tempPasswordUsed = true;
     user.mustChangePassword = false;
+    // SECURITY-AUDIT fix: a password change must kill every other session.
+    // Previously all refresh tokens stayed valid, so a stolen session
+    // survived a password change.
+    for (const t of this.store.refreshTokens.values()) if (t.userId === user.id) t.revoked = true;
     if (user.state === 'ACTIVATED' || user.state === 'SCHEDULED' || user.state === 'ACCOUNT_CREATED') user.state = 'DEVICE_PENDING';
     this.store.audit(user.companyId, user.id, user.role, 'PASSWORD_CHANGED', 'User', user.id);
   }

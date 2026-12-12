@@ -1,9 +1,15 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { getPolicy, getPolicyHistory, savePolicy } from '../api/service';
+import { getCompanies, getPolicy, getPolicyHistory, savePolicy } from '../api/service';
+import { useAuth } from '../auth/AuthContext';
+import type { Company } from '../types';
 import { ErrorState, LoadingSkeleton, PageHeader, Toast } from '../components/ui';
 import type { Policy } from '../types';
 
 export default function Settings(): JSX.Element {
+  const { user } = useAuth();
+  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
+  const [companies, setCompanies] = useState<Company[]>([]);
+  const [companyId, setCompanyId] = useState<string>('');
   const [policy, setPolicy] = useState<Policy | null>(null);
   const [history, setHistory] = useState<Policy[]>([]);
   const [loading, setLoading] = useState(true);
@@ -11,15 +17,29 @@ export default function Settings(): JSX.Element {
   const [toast, setToast] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const load = async () => {
+  const load = async (selectedCompanyId?: string) => {
     setLoading(true); setError('');
     try {
-      const [p, h] = await Promise.all([getPolicy(), getPolicyHistory()]);
+      // FULL-CHECK fix: Super Admin has no company of their own, so the
+      // page used to call /companies//policies and 404. They pick a
+      // tenant; Company Admin edits their own company.
+      let target = selectedCompanyId ?? companyId;
+      const all = await getCompanies().catch(() => [] as Company[]);
+      setCompanies(all);
+      if (isSuperAdmin && !target) {
+        target = all[0]?.id ?? '';
+        setCompanyId(target);
+      }
+      const [p, h] = await Promise.all([
+        getPolicy(isSuperAdmin ? target || undefined : undefined),
+        getPolicyHistory(isSuperAdmin ? target || undefined : undefined),
+      ]);
       setPolicy(p); setHistory(h);
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not load policy.'); }
     finally { setLoading(false); }
   };
-  useEffect(() => { void load(); }, []);
+  useEffect(() => { void load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const company = companies.find((c) => c.id === (isSuperAdmin ? companyId : user?.companyId)) ?? companies[0];
 
   const set = <K extends keyof Policy>(key: K, value: Policy[K]) =>
     setPolicy((p) => (p ? { ...p, [key]: value } : p));
@@ -29,7 +49,7 @@ export default function Settings(): JSX.Element {
     if (!policy) return;
     setSaving(true);
     try {
-      const saved = await savePolicy(policy);
+      const saved = await savePolicy(policy, isSuperAdmin ? companyId : undefined);
       setPolicy(saved);
       setHistory((h) => [...h, saved]);
       setToast(`Policy ${saved.version} published — applies from ${saved.effectiveFrom}. Past records keep their original version.`);
@@ -40,7 +60,17 @@ export default function Settings(): JSX.Element {
 
   return (
     <div>
-      <PageHeader title="Settings & Policy" sub="Versioned policy for Nova Pharma (Pvt) Ltd. Policy is configuration, not code — a change applies from its effective date and never alters past records. Every change is audited and affected employees are notified." />
+      <PageHeader title="Settings & Policy" sub={`Versioned policy${company ? ` for ${company.name}` : ''}. Policy is configuration, not code — a change applies from its effective date and never alters past records. Every change is audited and affected employees are notified.`} />
+      {isSuperAdmin ? (
+        <div className="card" style={{ marginBottom: 16 }}>
+          <div className="field" style={{ margin: 0, maxWidth: 360 }}>
+            <label htmlFor="settingsCompany">Company</label>
+            <select id="settingsCompany" value={companyId} onChange={(e) => { setCompanyId(e.target.value); void load(e.target.value); }}>
+              {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </div>
+        </div>
+      ) : null}
       {error ? <ErrorState message={error} onRetry={() => void load()} /> : null}
       {loading || !policy ? <LoadingSkeleton rows={8} /> : (
         <div className="grid two">
@@ -123,10 +153,10 @@ export default function Settings(): JSX.Element {
             <div className="card">
               <h3>Company profile</h3>
               <dl className="kv">
-                <dt>Company</dt><dd>Nova Pharma (Pvt) Ltd</dd>
-                <dt>Plan</dt><dd>GROWTH — 50 users (6 used)</dd>
-                <dt>Timezone</dt><dd>Asia/Karachi</dd>
-                <dt>Industry</dt><dd>Pharma</dd>
+                <dt>Company</dt><dd>{company?.name ?? user?.companyName ?? '—'}</dd>
+                <dt>Plan</dt><dd>{company ? `${company.plan} — ${company.userLimit} users (${company.users} used)` : '—'}</dd>
+                <dt>Timezone</dt><dd>{company?.timezone ?? 'Asia/Karachi'}</dd>
+                <dt>Industry</dt><dd>{company?.industry ?? '—'}</dd>
                 <dt>Head Office role</dt><dd>Company Admin</dd>
                 <dt>Retention</dt><dd>Audit log: 7 years · Visits: 5 years · Tracking points: 90 days</dd>
               </dl>

@@ -44,6 +44,9 @@ GRANT CONNECT ON DATABASE mrep_dev TO mrep_app, mrep_platform;
 SQL
 $PSQL -v ON_ERROR_STOP=1 -d mrep_dev -f "$STAGE/001_init.sql" > /dev/null
 $PSQL -v ON_ERROR_STOP=1 -d mrep_dev -f "$STAGE/002_rls.sql" > /dev/null
+$PSQL -v ON_ERROR_STOP=1 -d mrep_dev -f "$STAGE/003_attendance_anomaly.sql" > /dev/null
+$PSQL -v ON_ERROR_STOP=1 -d mrep_dev -f "$STAGE/004_device_key_metadata.sql" > /dev/null
+$PSQL -v ON_ERROR_STOP=1 -d mrep_dev -f "$STAGE/005_leave_requests.sql" > /dev/null
 $PSQL -v ON_ERROR_STOP=1 -d mrep_dev <<SQL
 GRANT USAGE ON SCHEMA public TO mrep_app, mrep_platform;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO mrep_app, mrep_platform;

@@ -57,7 +57,9 @@ Future<SyncResult> runSyncStep({
   final List<Map<String, dynamic>> dcrs = <Map<String, dynamic>>[];
   final List<Map<String, dynamic>> tracking = <Map<String, dynamic>>[];
   final List<Map<String, dynamic>> reviewRequests = <Map<String, dynamic>>[];
+  final List<Map<String, dynamic>> visitReviews = <Map<String, dynamic>>[];
   final List<OutboxItem> clinicRequests = <OutboxItem>[];
+  final List<OutboxItem> leaveRequests = <OutboxItem>[];
   for (final OutboxItem item in pending) {
     switch (item.kind) {
       case 'attendance':
@@ -79,6 +81,10 @@ Future<SyncResult> runSyncStep({
         tracking.add(item.payload);
       case 'clinic_request':
         clinicRequests.add(item);
+      case 'visit_review':
+        visitReviews.add(item.payload);
+      case 'leave_request':
+        leaveRequests.add(item);
     }
   }
   final Map<String, String> verdicts = await api.syncBatch(
@@ -92,35 +98,44 @@ Future<SyncResult> runSyncStep({
   // verdict means the record reached the server, so it counts as synced.
   for (final Map<String, dynamic> p in reviewRequests) {
     try {
-      await api.requestPlannedReview(
-        doctorId: p['doctorId'] as String? ?? '',
-        clinicId: p['clinicId'] as String?,
-        planEntryId: p['planEntryId'] as String?,
-        reason: p['reason'] as String? ?? '',
-        clientId: p['clientId'] as String? ?? '',
+      // Signed payload replayed verbatim (visit.planned-review).
+      await api.requestPlannedReview(p);
+      verdicts[p['clientId'] as String? ?? ''] = 'flagged';
+    } catch (_) {
+      verdicts[p['clientId'] as String? ?? ''] = 'rejected';
+    }
+  }
+  // Clinic requests are not part of POST /sync — they go through the
+  // live POST /clinics/requests call with the exact signed payload
+  // captured at pinning time (clinic.request), so a queued request gets
+  // a verdict instead of being marked failed forever.
+  for (final OutboxItem item in clinicRequests) {
+    try {
+      await api.requestClinic(item.payload);
+      verdicts[item.clientId] = 'accepted';
+    } catch (_) {
+      verdicts[item.clientId] = 'rejected';
+    }
+  }
+  // Existing-visit review requests replay through
+  // POST /visits/:id/request-review with their signed payload.
+  for (final Map<String, dynamic> p in visitReviews) {
+    try {
+      await api.requestVisitReview(
+        visitId: p['visitId'] as String? ?? '',
+        payload: p,
       );
       verdicts[p['clientId'] as String? ?? ''] = 'flagged';
     } catch (_) {
       verdicts[p['clientId'] as String? ?? ''] = 'rejected';
     }
   }
-  // Clinic requests are not part of POST /sync — they go through the live
-  // POST /clinics/requests call (same call AppState uses when online), so
-  // a queued request gets a verdict instead of being marked failed forever.
-  for (final OutboxItem item in clinicRequests) {
+  // Leave applications replay through POST /leave-requests with the
+  // exact signed payload captured offline (leave.request); the server
+  // verifies the signature and dedupes on clientId.
+  for (final OutboxItem item in leaveRequests) {
     try {
-      final Map<String, dynamic> p = item.payload;
-      await api.requestClinic(ClinicRequest(
-        clientId: item.clientId,
-        doctorName: p['doctorName'] as String? ?? '',
-        specialization: p['specialization'] as String? ?? '',
-        doctorClass: p['doctorClass'] as String? ?? '',
-        clinicName: p['clinicName'] as String? ?? '',
-        address: p['address'] as String? ?? '',
-        latitude: (p['latitude'] as num?)?.toDouble() ?? 0,
-        longitude: (p['longitude'] as num?)?.toDouble() ?? 0,
-        visitingHours: p['visitingHours'] as String? ?? '',
-      ));
+      await api.applyLeave(item.payload);
       verdicts[item.clientId] = 'accepted';
     } catch (_) {
       verdicts[item.clientId] = 'rejected';

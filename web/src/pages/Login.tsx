@@ -3,9 +3,10 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { ApiError } from '../api/client';
 import { demoCredentialsHint } from '../api/demoData';
+import { isDemoAvailable } from '../api/service';
 
 export default function Login(): JSX.Element {
-  const { login, changePassword, mustChangePassword, user } = useAuth();
+  const { login, logout, changePassword, mustChangePassword, user, demo } = useAuth();
   const navigate = useNavigate();
   const [loginId, setLoginId] = useState('');
   const [password, setPassword] = useState('');
@@ -27,18 +28,24 @@ export default function Login(): JSX.Element {
     if (!loginId.trim() || !password) { setError('Enter your login ID and password.'); return; }
     setBusy(true);
     try {
-      await login(loginId, password);
-      // user state updates async; read role from the login result via storage is racy,
-      // so navigate after a tick using the stored user.
-      setTimeout(() => {
-        try {
-          const raw = localStorage.getItem('mrep.user');
-          const u = raw ? (JSON.parse(raw) as { role: string }) : { role: 'COMPANY_ADMIN' };
-          if (!mustChangePassword) goHome(u.role);
-        } catch { goHome('COMPANY_ADMIN'); }
-      }, 50);
+      // SECURITY-AUDIT fix: navigate from the login RETURN value. The old
+      // code re-read the role from localStorage after a 50ms timeout and
+      // fell back to COMPANY_ADMIN on any parse failure.
+      const u = await login(loginId, password);
+      if (!u.mustChangePassword) goHome(u.role);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Login failed. Please try again.');
+    } finally { setBusy(false); }
+  };
+
+  const onDemoLogin = async (demoLoginId: string) => {
+    setError('');
+    setBusy(true);
+    try {
+      const u = await login(demoLoginId, '');
+      if (!u.mustChangePassword) goHome(u.role);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Demo login failed.');
     } finally { setBusy(false); }
   };
 
@@ -51,9 +58,13 @@ export default function Login(): JSX.Element {
     setBusy(true);
     try {
       await changePassword(currentPw, newPw);
-      const raw = localStorage.getItem('mrep.user');
-      const u = raw ? (JSON.parse(raw) as { role: string }) : { role: 'MR' };
-      goHome(u.role);
+      // FULL-CHECK fix: the server revokes every refresh token on
+      // password change, so this session cannot be refreshed — send the
+      // user back to login to sign in with the new password (same as
+      // the mobile app) instead of dying silently 15 minutes later.
+      await logout();
+      setError('Password changed. Please log in again with your new password.');
+      navigate('/login', { replace: true });
     } catch (err) {
       setPwError(err instanceof ApiError ? err.message : 'Password change failed.');
     } finally { setBusy(false); }
@@ -120,28 +131,33 @@ export default function Login(): JSX.Element {
             {busy ? 'Signing in…' : 'Sign in'}
           </button>
         </form>
-        <div style={{ marginTop: 20, borderTop: '1px solid var(--border)', paddingTop: 12 }}>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowHint((v) => !v)} aria-expanded={showHint}>
-            {showHint ? 'Hide demo logins' : 'Show demo logins'}
-          </button>
-          {showHint ? (
-            <table style={{ marginTop: 12 }}>
-              <thead><tr><th>Login ID</th><th>Password</th><th>Role</th></tr></thead>
-              <tbody>
-                {demoCredentialsHint.map((c) => (
-                  <tr key={c.loginId}>
-                    <td><button type="button" style={{ background: 'none', border: 'none', color: 'var(--blue)', fontWeight: 600, padding: 0, fontSize: 14 }} onClick={() => { setLoginId(c.loginId); setPassword(c.password); }}>{c.loginId}</button></td>
-                    <td>{c.password}</td><td>{c.role}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : null}
-          <p style={{ fontSize: 12, color: 'var(--muted)', margin: '12px 0 0' }}>
-            Demo logins work when the API is not connected. The <strong>mr.sara / Temp@123</strong> login
-            demonstrates the forced-password-change flow for a first login.
-          </p>
-        </div>
+        {isDemoAvailable() ? (
+          <div style={{ marginTop: 20, borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowHint((v) => !v)} aria-expanded={showHint}>
+              {showHint ? 'Hide demo logins' : 'Show demo logins'}
+            </button>
+            {showHint ? (
+              <>
+                <table style={{ marginTop: 12 }}>
+                  <thead><tr><th>Login ID</th><th>Role</th></tr></thead>
+                  <tbody>
+                    {demoCredentialsHint.map((c) => (
+                      <tr key={c.loginId}>
+                        <td><button type="button" style={{ background: 'none', border: 'none', color: 'var(--blue)', fontWeight: 600, padding: 0, fontSize: 14 }} onClick={() => void onDemoLogin(c.loginId)}>{c.loginId}</button></td>
+                        <td>{c.role}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p style={{ fontSize: 12, color: 'var(--muted)', margin: '12px 0 0' }}>
+                  Demo build only — tap a login ID to enter as that persona (no password).
+                  The <strong>mr.sara</strong> login demonstrates the forced-password-change flow.
+                  {demo ? ' You are viewing demo data.' : ''}
+                </p>
+              </>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </div>
   );

@@ -8,6 +8,9 @@ import type { AttestationProvider } from '../notifications/providers';
 import { ATTESTATION_PROVIDER } from '../providers/factory';
 import { NotificationsService } from '../notifications/notifications.service';
 import type { Device, User } from '../store/types';
+import { assertRegistrationKey, isValidDevicePublicKey } from '../common/device-signature';
+import { apiError } from '../common/errors';
+import { HttpStatus } from '@nestjs/common';
 
 @Controller('devices')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -25,18 +28,23 @@ export class DevicesController {
     if (!companyId) throw badRequest('No company: only company employees can register a field device');
     const platform = String(b.platform);
     if (!['android', 'ios'].includes(platform)) throw badRequest("platform must be 'android' or 'ios'");
+    // Device-signature protocol: only a real EC P-256 SPKI key can be
+    // registered (ES256, hardware/software storage). Stub keys such as
+    // 'pk-…' are rejected here instead of becoming approved devices
+    // whose signatures can never be verified.
+    const { keyAlgorithm, keyStorage } = assertRegistrationKey(b);
     const attestation = await this.attest.verify(platform as 'android' | 'ios', String(b.attestationToken ?? ''));
     if (!attestation.passed) throw badRequest(`Device attestation failed. Use a genuine, untampered device. (${attestation.detail})`);
     const existing = [...this.store.devices.values()].find(d => d.userId === u.id && (d.status === 'APPROVED' || d.status === 'PENDING'));
     if (existing && existing.status === 'APPROVED') {
       // Replacement flow (DEV-5): new request goes to direct superior; old stays until approved.
-      const req: Device = { id: this.store.id(), companyId, userId: u.id, publicKey: String(b.publicKey), model: b.model ? String(b.model) : undefined, os: platform, osVersion: b.osVersion ? String(b.osVersion) : undefined, platform: platform as 'android' | 'ios', status: 'PENDING', attestation: { provider: attestation.provider, passed: true, detail: attestation.detail, checkedAt: this.store.now() }, autoRecoveries30d: 0, createdAt: this.store.now(), updatedAt: this.store.now() };
+      const req: Device = { id: this.store.id(), companyId, userId: u.id, publicKey: String(b.publicKey), keyAlgorithm, keyStorage, model: b.model ? String(b.model) : undefined, os: platform, osVersion: b.osVersion ? String(b.osVersion) : undefined, platform: platform as 'android' | 'ios', status: 'PENDING', attestation: { provider: attestation.provider, passed: true, detail: attestation.detail, checkedAt: this.store.now() }, autoRecoveries30d: 0, createdAt: this.store.now(), updatedAt: this.store.now() };
       this.store.devices.set(req.id, req);
       this.store.audit(companyId, u.id, u.role, 'DEVICE_REPLACE_REQUESTED', 'Device', req.id);
       return { ...req, note: 'Replacement requested. Your old device stays active until your manager approves the new one.' };
     }
     if (existing && existing.status === 'PENDING') throw conflict('A device registration is already pending approval');
-    const d: Device = { id: this.store.id(), companyId, userId: u.id, publicKey: String(b.publicKey), model: b.model ? String(b.model) : undefined, os: platform, osVersion: b.osVersion ? String(b.osVersion) : undefined, platform: platform as 'android' | 'ios', status: 'PENDING', attestation: { provider: attestation.provider, passed: true, detail: attestation.detail, checkedAt: this.store.now() }, autoRecoveries30d: 0, createdAt: this.store.now(), updatedAt: this.store.now() };
+    const d: Device = { id: this.store.id(), companyId, userId: u.id, publicKey: String(b.publicKey), keyAlgorithm, keyStorage, model: b.model ? String(b.model) : undefined, os: platform, osVersion: b.osVersion ? String(b.osVersion) : undefined, platform: platform as 'android' | 'ios', status: 'PENDING', attestation: { provider: attestation.provider, passed: true, detail: attestation.detail, checkedAt: this.store.now() }, autoRecoveries30d: 0, createdAt: this.store.now(), updatedAt: this.store.now() };
     this.store.devices.set(d.id, d);
     if (u.state === 'DEVICE_PENDING' || u.state === 'ACTIVATED') { /* stays DEVICE_PENDING until approval */ }
     this.store.audit(companyId, u.id, u.role, 'DEVICE_REGISTERED', 'Device', d.id);
@@ -49,8 +57,11 @@ export class DevicesController {
   }
   /** Step 4: company device list (the web Employees page needs device status
    *  per employee; previously only /devices/pending and /devices/mine existed). */
-  @Get() @Roles('COMPANY_ADMIN', 'MD', 'GM', 'RSM', 'ASM', 'SUPER_ADMIN') list(@CurrentUser() u: User, @Query() q: Record<string, unknown>) {
-    const all = [...this.store.devices.values()].filter(d => this.scope.sameCompany(u, d.companyId));
+  @Get() @Roles('COMPANY_ADMIN', 'MD', 'GM', 'RSM', 'ASM', 'SUPER_ADMIN', 'MR') list(@CurrentUser() u: User, @Query() q: Record<string, unknown>) {
+    // FULL-CHECK fix: MRs got a 403 on every web page because the
+    // employees mapping best-effort-fetches this list. An MR may list
+    // only their own devices; managers keep the company list.
+    const all = [...this.store.devices.values()].filter(d => this.scope.sameCompany(u, d.companyId) && (u.role !== 'MR' || d.userId === u.id));
     return paginate(all, parsePage(q).page, parsePage(q).limit);
   }
   @Get('mine') mine(@CurrentUser() u: User) {
@@ -64,9 +75,24 @@ export class DevicesController {
   @Post(':id/approve') @Roles('COMPANY_ADMIN', 'MD', 'GM', 'RSM', 'ASM') approve(@CurrentUser() u: User, @Param('id') id: string) {
     const d = this.getDevice(id); this.assertApprover(u, d);
     if (d.status !== 'PENDING') throw conflict(`Device is ${d.status}`);
+    // A pending registration created before key validation (legacy stub
+    // key) must not become an approved device: its signatures could
+    // never verify. It stays PENDING so the manager can reject it and
+    // the employee can register a real EC P-256 key.
+    if (!isValidDevicePublicKey(d.publicKey) || (d.keyAlgorithm !== undefined && d.keyAlgorithm !== 'ES256')) {
+      throw apiError('DEVICE_KEY_INVALID', 'Device has a legacy/invalid public key and cannot be approved; ask the employee to register a replacement device with a real EC P-256 key', HttpStatus.BAD_REQUEST);
+    }
     // 1 user = 1 device: approving this one blocks any other approved device (DEV-1/DEV-5)
+    let replacedApprovedDevice = false;
     for (const other of this.store.devices.values()) {
-      if (other.userId === d.userId && other.id !== d.id && other.status === 'APPROVED') { other.status = 'BLOCKED'; other.updatedAt = this.store.now(); }
+      if (other.userId === d.userId && other.id !== d.id && other.status === 'APPROVED') { other.status = 'BLOCKED'; other.updatedAt = this.store.now(); replacedApprovedDevice = true; }
+    }
+    // Approving a REPLACEMENT ends the old device's session at once:
+    // revoke every refresh token for the user (persistent login must
+    // not survive on the replaced phone). A first-ever approval does
+    // not revoke — the employee just logged in to register.
+    if (replacedApprovedDevice) {
+      for (const t of this.store.refreshTokens.values()) if (t.userId === d.userId) t.revoked = true;
     }
     d.status = 'APPROVED'; d.updatedAt = this.store.now();
     const user = this.store.users.get(d.userId);

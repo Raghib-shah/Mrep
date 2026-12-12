@@ -1,12 +1,14 @@
-import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { Store } from '../store/store';
 import { JwtAuthGuard, Roles, RolesGuard } from '../common/guards';
 import { CurrentUser } from '../common/auth-context';
-import { badRequest, conflict, deviceNotApproved, notFound, paginate, parsePage, requireFields } from '../common/errors';
+import { badRequest, conflict, notFound, paginate, parsePage, requireFields } from '../common/errors';
 import { PolicyService } from '../policy/policy.service';
 import { VerificationService } from '../verification/verification.service';
 import { ScopeService } from '../common/scope';
 import { NotificationsService } from '../notifications/notifications.service';
+import { assertSignedFieldAction } from '../common/device-signature';
+import { previousFieldPoint } from '../common/anomaly';
 import type { GpsReading, User, Visit } from '../store/types';
 
 @Controller('visits')
@@ -25,8 +27,10 @@ export class VisitsController {
     const user = this.store.users.get(v.employeeId);
     const dev = user ? this.deviceState(user) : { approved: false, attested: false };
     const isDuplicate = [...this.store.visits.values()].some(o => o.id !== v.id && o.employeeId === v.employeeId && o.doctorId === v.doctorId && o.startTime <= (v.endTime ?? v.startTime) && (o.endTime ?? o.startTime) >= v.startTime);
-    const prev = [...this.store.visits.values()].filter(o => o.employeeId === v.employeeId && o.status === 'VERIFIED' && o.readings.length).sort((a, b) => b.startTime.localeCompare(a.startTime))[0];
-    const prevPoint = prev ? { lat: prev.readings[0].lat, lng: prev.readings[0].lng, timestamp: prev.startTime } : null;
+    // HARDENING: previous point = latest consecutive field event
+    // (visit start/end or attendance start/end) strictly before this
+    // visit — not only the last VERIFIED visit's first reading.
+    const prevPoint = previousFieldPoint(this.store, v.employeeId, v.startTime, v.id);
     const outsideDuty = !this.policy.isWithinDutyWindow(settings, v.startTime);
     return this.verify.verify({
       readings, endReadings, clinicLat: clinic.lat, clinicLng: clinic.lng, clinicRadiusM: clinic.radiusM,
@@ -37,17 +41,28 @@ export class VisitsController {
     });
   }
 
-  @Post('start') start(@CurrentUser() u: User, @Body() b: Record<string, unknown>) {
+  @Post('start') start(@CurrentUser() u: User, @Body() b: Record<string, unknown>, @Headers('x-device-id') deviceId: string | undefined) {
     requireFields(b, ['doctorId', 'clinicId', 'readings']);
     if (!u.companyId) throw badRequest('No company');
+    // Signature before the idempotency shortcut (tampered replay must
+    // not claim DUPLICATE_IGNORED / the stored record).
+    assertSignedFieldAction(this.store, u, deviceId, 'visit.start', b);
     const readings = b.readings as GpsReading[];
     if (b.clientId) { const idem = this.store.idempotency.get(`${u.id}:visit-start:${String(b.clientId)}`); if (idem) return idem; }
     const clinic = this.clinicOr404(String(b.clinicId));
+    // SECURITY-AUDIT fix: the clinic lookup had no tenant check — an MR
+    // could start a visit at another company's clinic.
+    if (clinic.companyId !== u.companyId) throw notFound('Clinic not found');
+    const doctor = this.store.doctors.get(String(b.doctorId));
+    if (!doctor || doctor.companyId !== u.companyId) throw notFound('Doctor not found');
     if (clinic.status !== 'APPROVED') throw badRequest('Clinic is not approved');
-    const dev = this.deviceState(u);
-    if (!dev.approved) throw deviceNotApproved();
     const { settings, version } = this.policy.effective(u.companyId);
     const serverTime = this.store.now();
+    // M13 fix: an empty readings array used to slip past every check below
+    // (best == null skips geofence/accuracy, [].some(mock) is false) and
+    // start a visit with NO GPS at all. Validate shape/freshness first.
+    const readingErrors = this.verify.validateReadings(readings, { referenceTime: serverTime, maxAgeMinutes: 15 });
+    if (readingErrors.length) throw badRequest(`Invalid GPS readings: ${readingErrors.join('; ')}`);
     // OPS-7/8: visit does not start beyond geofence / poor accuracy — surface distance honestly.
     const best = this.verify.bestReading(readings);
     if (best) {
@@ -94,12 +109,23 @@ export class VisitsController {
     if (clientId) this.store.idempotency.set(`${u.id}:planned-review:${clientId}`, v);
     return v;
   }
-  @Post('planned-review') plannedReview(@CurrentUser() u: User, @Body() b: Record<string, unknown>) {
+  @Post('planned-review') plannedReview(@CurrentUser() u: User, @Body() b: Record<string, unknown>, @Headers('x-device-id') deviceId: string | undefined) {
+    // Verified here (kind visit.planned-review); the /sync path verifies
+    // with its sync kind before calling createPlannedReview.
+    assertSignedFieldAction(this.store, u, deviceId, 'visit.planned-review', b);
     return this.createPlannedReview(u, b);
   }
-  @Post(':id/end') end(@CurrentUser() u: User, @Param('id') id: string, @Body() b: Record<string, unknown>) {
+  @Post(':id/end') end(@CurrentUser() u: User, @Param('id') id: string, @Body() b: Record<string, unknown>, @Headers('x-device-id') deviceId: string | undefined) {
     const v = this.store.visits.get(id); if (!v) throw notFound('Visit not found');
+    // SECURITY-AUDIT fix: a manager of ANOTHER company could end any
+    // visit — the manager branch never checked the tenant.
+    this.scope.requireSameCompany(u, v.companyId);
     if (v.employeeId !== u.id && !['COMPANY_ADMIN', 'MD', 'GM', 'RSM', 'ASM'].includes(u.role)) throw badRequest('Not your visit');
+    // Device binding + signature apply to the field flow (the employee
+    // ending their OWN visit from their phone); a manager closing
+    // another user's visit from the web dashboard has no field device
+    // and is exempt, covered by role + tenant rules above.
+    if (v.employeeId === u.id) assertSignedFieldAction(this.store, u, deviceId, 'visit.end', b);
     if (v.status !== 'IN_PROGRESS') throw conflict(`Visit is ${v.status}`);
     const endReadings = (b.readings ?? v.readings) as GpsReading[];
     const serverTime = this.store.now();
@@ -112,10 +138,11 @@ export class VisitsController {
     if (v.status === 'FLAGGED') this.notifications.notifyManagers(v.companyId, u.id, 'Flagged visit', `Visit to ${this.store.doctors.get(v.doctorId)?.name ?? 'doctor'} flagged: ${v.reasons.join('; ')}`, 'FLAGGED_VISIT');
     return v;
   }
-  @Post(':id/dcr') dcr(@CurrentUser() u: User, @Param('id') id: string, @Body() b: Record<string, unknown>) {
+  @Post(':id/dcr') dcr(@CurrentUser() u: User, @Param('id') id: string, @Body() b: Record<string, unknown>, @Headers('x-device-id') deviceId: string | undefined) {
     const v = this.store.visits.get(id); if (!v) throw notFound('Visit not found');
     if (v.employeeId !== u.id) throw badRequest('Not your visit');
     requireFields(b, ['summary']);
+    assertSignedFieldAction(this.store, u, deviceId, 'visit.dcr', b);
     const serverTime = this.store.now();
     v.dcr = { summary: String(b.summary), productsDiscussed: Array.isArray(b.productsDiscussed) ? (b.productsDiscussed as string[]) : undefined, samplesGiven: Array.isArray(b.samplesGiven) ? (b.samplesGiven as string[]) : undefined, doctorFeedback: b.doctorFeedback ? String(b.doctorFeedback) : undefined, nextFollowUpDate: b.nextFollowUpDate ? String(b.nextFollowUpDate) : null, outcome: b.outcome ? String(b.outcome) : undefined, submittedAt: serverTime };
     v.updatedAt = serverTime;
@@ -138,10 +165,11 @@ export class VisitsController {
     if (u.role === 'MR' && v.employeeId !== u.id) throw badRequest('Not your visit');
     return v;
   }
-  @Post(':id/request-review') requestReview(@CurrentUser() u: User, @Param('id') id: string, @Body() b: Record<string, unknown>) {
+  @Post(':id/request-review') requestReview(@CurrentUser() u: User, @Param('id') id: string, @Body() b: Record<string, unknown>, @Headers('x-device-id') deviceId: string | undefined) {
     const v = this.store.visits.get(id); if (!v) throw notFound('Visit not found');
     if (v.employeeId !== u.id) throw badRequest('Not your visit');
     requireFields(b, ['reason']);
+    assertSignedFieldAction(this.store, u, deviceId, 'visit.request-review', b);
     v.reviewRequested = true; v.reviewNote = String(b.reason);
     if (v.status === 'IN_PROGRESS' || v.status === 'PROVISIONAL') { v.status = 'FLAGGED'; v.verdict = 'FLAGGED'; v.reasons = [...v.reasons, `REVIEW_REQUESTED: ${String(b.reason)}`]; }
     this.store.audit(v.companyId, u.id, u.role, 'VISIT_REVIEW_REQUESTED', 'Visit', v.id);

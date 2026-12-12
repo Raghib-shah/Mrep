@@ -33,10 +33,15 @@ export async function seedStore(store: Store, auth: AuthService, policy: PolicyS
   const ali = await mkUser('mr.ali', 'Mr@123', 'Ali Khan', 'MR', { territory: 'Clifton/Defence', managerId: asm.id });
   const sara = await mkUser('mr.sara', 'Mr@123', 'Sara Malik', 'MR', { territory: 'Gulshan/North Nazimabad', managerId: asm.id });
   const bilal = await mkUser('mr.bilal', 'Mr@123', 'Bilal Hussain', 'MR', { territory: 'Saddar/Korangi', managerId: asm.id });
-  // Approved devices for the MRs (so demo visits can be judged)
-  for (const mr of [ali, sara, bilal]) {
-    store.devices.set(store.id(), { id: store.id(), companyId: company.id, userId: mr.id, publicKey: `demo-public-key-${mr.loginId}`, model: 'Demo Phone', os: 'android', osVersion: '14', platform: 'android', status: 'APPROVED', attestation: { provider: 'stub-play-integrity', passed: true, detail: 'Seeded demo device (stub attestation)', checkedAt: store.now() }, autoRecoveries30d: 0, createdAt: store.now(), updatedAt: store.now() });
-  }
+  // NO seeded devices. The seed used to create APPROVED devices with
+  // fake keys (`demo-public-key-…`); under the device-signature
+  // protocol such a legacy key can never verify a signature, so field
+  // actions from it are rejected (DEVICE_KEY_INVALID) — seeding one
+  // would only look approved while being unusable, and a PENDING fake
+  // would block real registration. Seeded MRs register their real
+  // EC P-256 device key after login and a manager approves it, exactly
+  // like production. (Seeded visit history below is judged directly by
+  // the verification engine and does not need a device row.)
   const doctorsData: { name: string; spec: string; cls: 'A' | 'B' | 'C'; clinic: string; lat: number; lng: number; mr: User }[] = [
     { name: 'Dr. Ayesha Khan', spec: 'Cardiology', cls: 'A', clinic: 'Aga Khan Clinic, Clifton', lat: 24.8130, lng: 67.0350, mr: ali },
     { name: 'Dr. Bilal Ahmed', spec: 'Internal Medicine', cls: 'A', clinic: 'South City Hospital, Clifton', lat: 24.8180, lng: 67.0320, mr: ali },

@@ -48,7 +48,7 @@ String? validateRequired(String? value, String fieldName) {
 /// Duty window is Mon-Sat 09:00-18:00 Asia/Karachi, Sunday off, grace 30 min.
 /// [nowLocal] must already be in the company timezone.
 ({bool inWindow, bool inGrace, bool isLate, bool isEarly, String message})
-dutyStatus({
+    dutyStatus({
   required DateTime nowLocal,
   String dutyStart = '09:00',
   String dutyEnd = '18:00',
@@ -66,10 +66,18 @@ dutyStatus({
   final (int, int) startParts = _parseHm(dutyStart);
   final (int, int) endParts = _parseHm(dutyEnd);
   final DateTime start = DateTime(
-    nowLocal.year, nowLocal.month, nowLocal.day, startParts.$1, startParts.$2,
+    nowLocal.year,
+    nowLocal.month,
+    nowLocal.day,
+    startParts.$1,
+    startParts.$2,
   );
   final DateTime end = DateTime(
-    nowLocal.year, nowLocal.month, nowLocal.day, endParts.$1, endParts.$2,
+    nowLocal.year,
+    nowLocal.month,
+    nowLocal.day,
+    endParts.$1,
+    endParts.$2,
   );
   final DateTime graceStart = start.subtract(Duration(minutes: graceMinutes));
   final DateTime graceEnd = end.add(Duration(minutes: graceMinutes));
@@ -120,8 +128,18 @@ String formatDate(DateTime dt) =>
     '${dt.day.toString().padLeft(2, '0')} ${_monthName(dt.month)} ${dt.year}';
 
 String _monthName(int month) => const <String>[
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
     ][month - 1];
 
 /// Returns the first element or null when empty.

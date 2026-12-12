@@ -13,6 +13,29 @@ class AppConfig {
 
   /// Demo mode is entered automatically at runtime when the API is
   /// unreachable (see [ApiClient] / [AppState]); it is never forced here.
+  ///
+  /// SECURITY-AUDIT fix (mobile F4): the automatic demo fallback used to be
+  /// unconditional — airplane mode, a firewall rule or a server outage logged
+  /// anyone into a fully working app with published seed credentials. The
+  /// fallback is now build-gated: release builds MUST be built with
+  /// `--dart-define=DEMO_MODE=false` (default is true so local dev keeps
+  /// working). With the flag off, a transport failure shows "server
+  /// unreachable" and never logs in.
+  static const bool demoModeAllowed = bool.fromEnvironment(
+    'DEMO_MODE',
+    defaultValue: true,
+  );
+
+  /// SSL pinning (audit M8): SPKI SHA-256 pin for the API host, base64
+  /// or hex — see lib/services/cert_pinning.dart for how to obtain it.
+  /// Unset (default) = platform CA validation only (debug/demo).
+  /// Release builds SHOULD pass:
+  ///   --dart-define=API_CERT_SHA256=<base64-or-hex-pin>
+  static const String apiCertSha256 = String.fromEnvironment(
+    'API_CERT_SHA256',
+    defaultValue: '',
+  );
+
   static const String appName = 'M-REP';
   static const String companyName = 'Nova Pharma (Pvt) Ltd';
   static const String appVersion = '1.0.0';

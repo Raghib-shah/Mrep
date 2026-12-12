@@ -26,7 +26,8 @@ import { AuthService } from '../src/auth/auth.service';
 import { PolicyService } from '../src/policy/policy.service';
 import { VerificationService } from '../src/verification/verification.service';
 import { seedStore } from '../src/seed';
-import type { Clinic, Company, Doctor, User } from '../src/store/types';
+import type { Clinic, Company, Device, Doctor, LeaveRequest, User } from '../src/store/types';
+import { makeDeviceKey } from './device-signing';
 
 loadEnvFiles();
 const { databaseUrl, platformDatabaseUrl } = pgUrls();
@@ -96,6 +97,23 @@ describePg('M-REP Postgres adapter (live)', () => {
       createdAt: now(), updatedAt: now(),
     };
     store.clinics.set(clinic.id, clinic);
+    // Device key metadata (migration 004) round-trips through Postgres.
+    const deviceKey = makeDeviceKey();
+    const device: Device = {
+      id: store.id(), companyId: companyA.id, userId: admin.id, publicKey: deviceKey.publicKey,
+      keyAlgorithm: 'ES256', keyStorage: 'hardware', platform: 'android', status: 'APPROVED',
+      attestation: null, autoRecoveries30d: 0, createdAt: now(), updatedAt: now(),
+    };
+    store.devices.set(device.id, device);
+    // Leave (migration 005) round-trips through Postgres.
+    const leave: LeaveRequest = {
+      id: store.id(), companyId: companyA.id, employeeId: admin.id,
+      type: 'WEATHER', startDate: '2026-12-20', endDate: '2026-12-21',
+      reason: 'Flood', status: 'APPROVED', clientId: `leave-${RUN_ID}`,
+      decidedBy: admin.id, decidedAt: now(), decisionReason: null,
+      createdAt: now(), updatedAt: now(),
+    };
+    store.leaveRequests.set(leave.id, leave);
     // Company B gets one doctor (RLS probe target).
     const docB: Doctor = {
       id: store.id(), companyId: companyB.id, name: 'Dr. Test B', specialization: 'Neurology',
@@ -114,6 +132,15 @@ describePg('M-REP Postgres adapter (live)', () => {
       expect(loadedClinic?.lat).toBeCloseTo(24.8130, 4);
       expect(loadedClinic?.lng).toBeCloseTo(67.0350, 4);
       expect(loadedClinic?.radiusM).toBe(40);
+      const loadedDevice = fresh.devices.get(device.id);
+      expect(loadedDevice?.publicKey).toBe(deviceKey.publicKey);
+      expect(loadedDevice?.keyAlgorithm).toBe('ES256');
+      expect(loadedDevice?.keyStorage).toBe('hardware');
+      const loadedLeave = [...fresh.leaveRequests.values()].find((l) => l.clientId === `leave-${RUN_ID}`);
+      expect(loadedLeave?.type).toBe('WEATHER');
+      expect(loadedLeave?.startDate).toBe('2026-12-20');
+      expect(loadedLeave?.endDate).toBe('2026-12-21');
+      expect(loadedLeave?.status).toBe('APPROVED');
     } finally {
       await fresh.close();
     }
@@ -168,6 +195,15 @@ describePg('M-REP Postgres adapter (live)', () => {
         [companyBId, 'Dr Evil', 'X', 'C'],
       ),
     ).rejects.toThrow(/row-level security/);
+    // Leave rows are tenant-isolated too (migration 005 RLS).
+    const leaveA = await store.queryAsTenant<{ id: string }>(companyAId, 'SELECT id FROM leave_requests');
+    expect(leaveA.length).toBe(1);
+    const leaveAsB = await store.queryAsTenant<{ id: string }>(
+      companyBId,
+      'SELECT id FROM leave_requests WHERE company_id = $1',
+      [companyAId],
+    );
+    expect(leaveAsB.length).toBe(0);
     const usersA = await store.queryAsTenant<{ login_id: string }>(companyAId, 'SELECT login_id FROM users');
     expect(usersA.map((u) => u.login_id)).toEqual([`test.admin-${RUN_ID}`]);
     const noTenant = await store.queryAsTenant<{ id: string }>(

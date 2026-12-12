@@ -8,13 +8,19 @@ import type {
 
 export const DEMO_COMPANY_ID = 'cmp-nova-001';
 
-export const demoUsers: (User & { password: string })[] = [
-  { id: 'u-super', name: 'Platform Administrator', loginId: 'super.admin', role: 'SUPER_ADMIN', companyId: null, companyName: null, mustChangePassword: false, avatarInitials: 'SA', password: 'Super@123' },
-  { id: 'u-admin', name: 'Ayesha Siddiqui', loginId: 'admin.nova', role: 'COMPANY_ADMIN', companyId: DEMO_COMPANY_ID, companyName: 'Nova Pharma (Pvt) Ltd', mustChangePassword: false, avatarInitials: 'AS', password: 'Admin@123' },
-  { id: 'u-asm', name: 'Ahmed Raza', loginId: 'asm.ahmed', role: 'ASM', companyId: DEMO_COMPANY_ID, companyName: 'Nova Pharma (Pvt) Ltd', territory: 'Karachi South', managerName: 'Ayesha Siddiqui', mustChangePassword: false, avatarInitials: 'AR', password: 'Asm@123' },
-  { id: 'u-ali', name: 'Ali Khan', loginId: 'mr.ali', role: 'MR', companyId: DEMO_COMPANY_ID, companyName: 'Nova Pharma (Pvt) Ltd', territory: 'Clifton / Defence', managerName: 'Ahmed Raza', mustChangePassword: false, avatarInitials: 'AK', password: 'Mr@123' },
-  { id: 'u-sara', name: 'Sara Malik', loginId: 'mr.sara', role: 'MR', companyId: DEMO_COMPANY_ID, companyName: 'Nova Pharma (Pvt) Ltd', territory: 'Gulshan / North Nazimabad', managerName: 'Ahmed Raza', mustChangePassword: false, avatarInitials: 'SM', password: 'Mr@123' },
-  { id: 'u-bilal', name: 'Bilal Hussain', loginId: 'mr.bilal', role: 'MR', companyId: DEMO_COMPANY_ID, companyName: 'Nova Pharma (Pvt) Ltd', territory: 'Saddar / Korangi', managerName: 'Ahmed Raza', mustChangePassword: false, avatarInitials: 'BH', password: 'Mr@123' },
+// SECURITY-AUDIT fix (web F1): demo users previously carried the REAL seed
+// passwords and the login page rendered them in plaintext with one-click
+// autofill — the whole credential set shipped in the JS bundle. Demo
+// personas now have NO password anywhere in the web code. Demo login (demo
+// builds only, VITE_DEMO_MODE=true) picks a persona by login ID; it is a
+// local showcase with no real data.
+export const demoUsers: User[] = [
+  { id: 'u-super', name: 'Platform Administrator', loginId: 'super.admin', role: 'SUPER_ADMIN', companyId: null, companyName: null, mustChangePassword: false, avatarInitials: 'SA' },
+  { id: 'u-admin', name: 'Ayesha Siddiqui', loginId: 'admin.nova', role: 'COMPANY_ADMIN', companyId: DEMO_COMPANY_ID, companyName: 'Nova Pharma (Pvt) Ltd', mustChangePassword: false, avatarInitials: 'AS' },
+  { id: 'u-asm', name: 'Ahmed Raza', loginId: 'asm.ahmed', role: 'ASM', companyId: DEMO_COMPANY_ID, companyName: 'Nova Pharma (Pvt) Ltd', territory: 'Karachi South', managerName: 'Ayesha Siddiqui', mustChangePassword: false, avatarInitials: 'AR' },
+  { id: 'u-ali', name: 'Ali Khan', loginId: 'mr.ali', role: 'MR', companyId: DEMO_COMPANY_ID, companyName: 'Nova Pharma (Pvt) Ltd', territory: 'Clifton / Defence', managerName: 'Ahmed Raza', mustChangePassword: false, avatarInitials: 'AK' },
+  { id: 'u-sara', name: 'Sara Malik', loginId: 'mr.sara', role: 'MR', companyId: DEMO_COMPANY_ID, companyName: 'Nova Pharma (Pvt) Ltd', territory: 'Gulshan / North Nazimabad', managerName: 'Ahmed Raza', mustChangePassword: false, avatarInitials: 'SM' },
+  { id: 'u-bilal', name: 'Bilal Hussain', loginId: 'mr.bilal', role: 'MR', companyId: DEMO_COMPANY_ID, companyName: 'Nova Pharma (Pvt) Ltd', territory: 'Saddar / Korangi', managerName: 'Ahmed Raza', mustChangePassword: false, avatarInitials: 'BH' },
 ];
 
 export const companies: Company[] = [
@@ -160,6 +166,8 @@ export const approvals: ApprovalItem[] = [
   { id: 'ap-cr-1', kind: 'Clinic pinning', title: 'Pin — Hussain Medical Centre, Orangi', detail: 'Dr. Nadia Hussain (General Physician, Class B) · pinned by Ali Khan', requestedBy: 'Ali Khan (MR)', requestedAt: '2026-12-10 15:30', status: 'PENDING' },
   { id: 'ap-cr-2', kind: 'Clinic pinning', title: 'Pin — Ali ENT Clinic, PECHS', detail: 'Dr. Kamran Ali (ENT, Class C) · pinned by Sara Malik', requestedBy: 'Sara Malik (MR)', requestedAt: '2026-12-11 10:15', status: 'PENDING' },
   { id: 'ap-ex-1', kind: 'Exit', title: 'Exit request — Imran Sheikh (MR)', detail: 'Resignation · Last working day 31 Dec 2026 · Exit checklist pending', requestedBy: 'Ahmed Raza (ASM)', requestedAt: '2026-12-08 13:45', status: 'PENDING' },
+  { id: 'ap-lv-1', kind: 'Leave', title: 'Paid leave — Ali Khan', detail: '2026-12-21 to 2026-12-23 · Family commitment', requestedBy: 'Ali Khan (MR)', requestedAt: '2026-12-11 09:30', status: 'PENDING' },
+  { id: 'ap-lv-2', kind: 'Leave', title: 'Weather leave — Sara Malik', detail: '2026-12-12 · Heavy rain — roads in Gulshan flooded', requestedBy: 'Sara Malik (MR)', requestedAt: '2026-12-12 07:05', status: 'PENDING' },
 ];
 
 export const auditLog: AuditEntry[] = [
@@ -200,10 +208,13 @@ export const policyHistory: Policy[] = [
   { ...defaultPolicy },
 ];
 
+// Demo personas shown on the login page in demo builds only. No passwords:
+// demo login picks a persona (see service.ts login). Never put real
+// credentials in this file.
 export const demoCredentialsHint = [
-  { loginId: 'super.admin', password: 'Super@123', role: 'Super Admin' },
-  { loginId: 'admin.nova', password: 'Admin@123', role: 'Company Admin' },
-  { loginId: 'asm.ahmed', password: 'Asm@123', role: 'ASM' },
-  { loginId: 'mr.ali', password: 'Mr@123', role: 'MR' },
-  { loginId: 'mr.sara', password: 'Temp@123', role: 'MR — first login, forced password change' },
+  { loginId: 'super.admin', role: 'Super Admin' },
+  { loginId: 'admin.nova', role: 'Company Admin' },
+  { loginId: 'asm.ahmed', role: 'ASM' },
+  { loginId: 'mr.ali', role: 'MR' },
+  { loginId: 'mr.sara', role: 'MR — first login, forced password change' },
 ];

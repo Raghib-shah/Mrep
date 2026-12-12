@@ -1,8 +1,15 @@
-// Service layer: tries the live API first; when the API is unreachable it
-// falls back to the seed demo data (CONTRACT.md) so the app runs end-to-end.
+// Service layer: talks to the live API; demo data is used ONLY when the
+// demo build flag is set (VITE_DEMO_MODE=true) AND the API is unreachable.
 // Demo mutations update the in-memory demo store, so approve/reject flows
 // work in demo mode too. `isDemo` is surfaced in the UI banner.
-import { api, ApiError, setTokens, clearTokens, checkHealth } from './client';
+//
+// SECURITY-AUDIT fix (web F1/F2): demo mode used to be the silent fallback
+// for ANY network error, and the demo "accounts" shipped with the real
+// seed passwords in the bundle — a backend outage (or a wrong API URL)
+// turned a production login into a client-side password check against
+// hardcoded SUPER_ADMIN credentials. Demo mode is now opt-in at build
+// time, and demo logins carry no passwords at all (see demoData.ts).
+import { api, ApiError, checkHealth } from './client';
 import * as demo from './demoData';
 import type {
   AccountState, ApprovalItem, AttendanceRecord, AuditEntry, Clinic, ClinicRequest, Company,
@@ -12,6 +19,9 @@ import type {
 
 let demoMode = true;
 export const isDemoMode = (): boolean => demoMode;
+/** Demo data is available only in explicit demo builds. Production builds
+ *  (no VITE_DEMO_MODE) never enter demo mode, even if the API is down. */
+export const isDemoAvailable = (): boolean => import.meta.env.VITE_DEMO_MODE === 'true';
 const initials = (name: string): string => {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return '?';
@@ -19,7 +29,7 @@ const initials = (name: string): string => {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 };
 export async function probeApi(): Promise<boolean> {
-  demoMode = !(await checkHealth());
+  demoMode = !(await checkHealth()) && isDemoAvailable();
   return !demoMode;
 }
 export function forceDemoMode(): void { demoMode = true; }
@@ -27,18 +37,12 @@ export function forceDemoMode(): void { demoMode = true; }
 export interface LoginResult { user: User; mustChangePassword: boolean }
 interface LoginResponse { accessToken: string; refreshToken: string; user: User; mustChangePassword: boolean }
 
-const stripPassword = (u: (typeof demo.demoUsers)[number]): User => {
-  const { password: _pw, ...rest } = u;
-  return rest;
-};
-
 export async function login(loginId: string, password: string): Promise<LoginResult> {
-  // Try live API first (unless we already know we are in demo mode and the
-  // credentials are the demo temp-password case — that is demo-only anyway).
+  // Live API first. Tokens travel as HttpOnly cookies now (see client.ts),
+  // so there is nothing to store here.
   if (!demoMode) {
     try {
       const r = await api.post<LoginResponse>('/auth/login', { loginId, password });
-      setTokens(r.accessToken, r.refreshToken);
       // Step 4 fix: the API user carries no companyName/avatarInitials —
       // the layout renders those, so fill them here (company name from the
       // companies list, initials from the name).
@@ -51,24 +55,48 @@ export async function login(loginId: string, password: string): Promise<LoginRes
       }
       return { user, mustChangePassword: r.mustChangePassword };
     } catch (e) {
-      if (e instanceof ApiError && e.isNetwork) { demoMode = true; }
+      // SECURITY-AUDIT fix: a network error no longer silently flips the
+      // app into demo mode (that turned outages into a client-side login
+      // with hardcoded passwords). In a non-demo build the error surfaces.
+      if (e instanceof ApiError && e.isNetwork && isDemoAvailable()) { demoMode = true; }
       else throw e;
     }
   }
-  // Demo login against seed accounts.
+  // Demo login (demo builds only): pick a seeded demo persona. No password
+  // is checked and none is stored anywhere — demo mode is a local showcase
+  // with no real data and no backend behind it.
   const found = demo.demoUsers.find((u) => u.loginId === loginId);
-  if (loginId === 'mr.sara' && password === 'Temp@123' && found) {
-    return { user: { ...stripPassword(found), mustChangePassword: true }, mustChangePassword: true };
+  if (!found) throw new ApiError('UNAUTHORIZED', 'Invalid login ID or password.', 401);
+  if (loginId === 'mr.sara') {
+    return { user: { ...found, mustChangePassword: true }, mustChangePassword: true };
   }
-  if (!found || found.password !== password) {
-    throw new ApiError('UNAUTHORIZED', 'Invalid login ID or password.', 401);
-  }
-  return { user: stripPassword(found), mustChangePassword: false };
+  return { user: found, mustChangePassword: false };
 }
 
+/** Validate the current session against the server. AuthContext calls this
+ *  on boot: the user/role must come from /me, never from localStorage. */
+export async function getMe(): Promise<User> {
+  const me = await api.get<User>('/me');
+  const user: User = { ...me, companyName: me.companyName ?? null, avatarInitials: me.avatarInitials ?? initials(me.name) };
+  if (!user.companyName && user.companyId) {
+    try {
+      const companies = await getCompanies();
+      user.companyName = companies.find((c) => c.id === user.companyId)?.name ?? null;
+    } catch { /* company name stays blank */ }
+  }
+  return user;
+}
+
+/** FULL-CHECK fix: module-level caches (myCompanyId) survived logout, so
+ *  logging in as another company's admin in the same tab kept hitting the
+ *  previous company's policy endpoints. AuthContext calls this on every
+ *  login/logout. */
+export function resetSessionCache(): void { myCompanyId = null; }
+
 export async function logout(): Promise<void> {
+  // The backend revokes the refresh token and clears the HttpOnly cookies.
   if (!demoMode) { try { await api.post('/auth/logout'); } catch { /* ignore */ } }
-  clearTokens();
+  resetSessionCache();
 }
 
 export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
@@ -137,16 +165,20 @@ async function liveList(path: string): Promise<Raw[]> {
   return unwrap<Raw>(await api.get<unknown>(path));
 }
 
-function mapDoctor(r: Raw, clinics: Map<string, Raw>): Doctor {
-  const clinic = clinics.get(str(r.clinicId));
+function mapDoctor(r: Raw, clinicsByDoctor: Map<string, Raw>, employeeNames: Map<string, string>): Doctor {
+  // FULL-CHECK fix: a Doctor row has no clinicId — the link lives on the
+  // Clinic (clinic.doctorId). The old lookup always missed, so every
+  // doctor showed clinic '—' and Add-visit sent an empty clinicId (400).
+  const clinic = clinicsByDoctor.get(str(r.id));
+  const cls = str(r.doctorClass, 'C') as 'A' | 'B' | 'C';
   return {
     id: str(r.id), name: str(r.name), specialization: str(r.specialization),
-    doctorClass: (str(r.doctorClass, 'C') as 'A' | 'B' | 'C'),
-    clinicId: str(r.clinicId), clinicName: str(clinic?.name, '—'),
-    assignedMr: str(r.assignedMrName, ''),
+    doctorClass: cls,
+    clinicId: str(clinic?.id), clinicName: str(clinic?.name, '—'),
+    assignedMr: employeeNames.get(str(r.assignedMrId)) ?? '',
     territory: str(r.territory, ''),
     status: (str(r.status) === 'ACTIVE' ? 'Active' : 'Inactive'),
-    suggestedVisitsPerMonth: num(r.visitFrequencyPerMonth, 1),
+    suggestedVisitsPerMonth: cls === 'A' ? 4 : cls === 'B' ? 2 : 1,
   };
 }
 function mapClinic(r: Raw): Clinic {
@@ -197,7 +229,9 @@ function mapAttendance(r: Raw, employees: Map<string, string>): AttendanceRecord
     employeeName: employees.get(str(r.employeeId)) ?? str(r.employeeId),
     date: str(r.date), startTime: hhmm(start), endTime: hhmm(str(r.endTime)),
     status: bool(r.autoClosed) ? 'Auto-closed' : bool(r.late) ? 'Late' : bool(r.earlyDeparture) ? 'Early departure' : start ? 'Present' : 'Absent',
-    lateMinutes: bool(r.late) ? 1 : 0, earlyMinutes: bool(r.earlyDeparture) ? 1 : 0,
+    // FULL-CHECK fix: backend records late/early as booleans only;
+    // the old mapping invented '1 min'. 0 here means 'not recorded'.
+    lateMinutes: bool(r.late) ? -1 : 0, earlyMinutes: bool(r.earlyDeparture) ? -1 : 0,
     location: [r.startLat, r.startLng].every((v) => typeof v === 'number') ? `${num(r.startLat).toFixed(3)}, ${num(r.startLng).toFixed(3)}` : '—',
   };
 }
@@ -230,12 +264,34 @@ export async function getCompanies(): Promise<Company[]> {
   if (demoMode) return [...demo.companies];
   const rows = await liveList('/companies');
   return rows.map((r) => ({
-    id: str(r.id), name: str(r.name), legalName: str(r.name), city: '', country: str(r.country, 'PK'),
+    id: str(r.id), name: str(r.name), legalName: str(r.legalName, str(r.name)), city: str(r.address), country: str(r.country, 'PK'),
     timezone: str(r.timezone, 'Asia/Karachi'), industry: str(r.industry, ''), plan: str(r.plan, ''),
     userLimit: num(r.userLimit), users: num(r.users, 0),
     status: (str(r.status, 'ACTIVE') as Company['status']), createdAt: datePart(str(r.createdAt)),
-    adminName: '', adminLoginId: '',
+    adminName: str(r.adminName), adminLoginId: str(r.adminLoginId),
   }));
+}
+export interface CreatedCompanyAdmin { loginId: string; tempPassword: string }
+export async function createCompany(input: {
+  name: string; industry: string; country: string; address?: string; plan?: string; userLimit?: number;
+  adminName: string; adminPhone: string; adminLoginId?: string;
+}): Promise<CreatedCompanyAdmin | null> {
+  if (demoMode) {
+    demo.companies.push({
+      id: `co-${Date.now()}`, name: input.name, legalName: input.name, city: input.address ?? '', country: input.country,
+      timezone: 'Asia/Karachi', industry: input.industry, plan: input.plan ?? 'GROWTH', userLimit: input.userLimit ?? 50,
+      users: 1, status: 'ACTIVE', createdAt: new Date().toISOString().slice(0, 10),
+      adminName: input.adminName, adminLoginId: input.adminLoginId ?? '',
+    });
+    return null;
+  }
+  const r = asRaw(await api.post<unknown>('/companies', {
+    name: input.name, industry: input.industry, country: input.country, address: input.address,
+    plan: input.plan, userLimit: input.userLimit,
+    admin: { name: input.adminName, phone: input.adminPhone, loginId: input.adminLoginId || undefined },
+  }));
+  const admin = asRaw(r.admin);
+  return { loginId: str(admin.loginId), tempPassword: str(admin.tempPassword) };
 }
 export async function setCompanyStatus(id: string, action: 'suspend' | 'reactivate'): Promise<void> {
   if (demoMode) {
@@ -246,6 +302,9 @@ export async function setCompanyStatus(id: string, action: 'suspend' | 'reactiva
   await api.post(`/companies/${id}/${action}`);
 }
 
+export function karachiToday(): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' }).format(new Date());
+}
 export async function getEmployees(): Promise<Employee[]> {
   if (demoMode) return [...demo.employees];
   const rows = await liveList('/employees');
@@ -255,19 +314,37 @@ export async function getEmployees(): Promise<Employee[]> {
     const devRows = await liveList('/devices');
     devices = new Map(devRows.map((d) => [str(d.userId), d]));
   } catch { /* devices list is best-effort */ }
-  return rows.map((r) => mapEmployee(r, managers, devices));
+  // FULL-CHECK fix: 'Today' column was hardcoded 'Not started' for everyone.
+  const today = karachiToday();
+  const todayStatus = new Map<string, Employee['todayStatus']>();
+  try {
+    const att = await liveList(`/attendance?from=${today}&to=${today}`);
+    for (const a of att) {
+      todayStatus.set(str(a.employeeId), a.endTime ? 'Off duty' : 'On duty');
+    }
+  } catch { /* best-effort */ }
+  try {
+    const onLeave = asRaw(await api.get<unknown>(`/leave-requests/on-leave?date=${today}`));
+    const leave = Array.isArray(onLeave.leave) ? (onLeave.leave as Raw[]) : [];
+    for (const l of leave) {
+      if (!todayStatus.has(str(l.employeeId))) todayStatus.set(str(l.employeeId), 'On leave');
+    }
+  } catch { /* best-effort */ }
+  return rows.map((r) => ({ ...mapEmployee(r, managers, devices), todayStatus: todayStatus.get(str(r.id)) ?? 'Not started' }));
 }
 export async function getJoinerRequests(): Promise<JoinerRequest[]> {
   if (demoMode) return [...demo.joinerRequests];
-  const rows = await liveList('/employees/requests');
+  const [rows, employees] = await Promise.all([liveList('/employees/requests'), getEmployees()]);
+  const names = new Map(employees.map((e) => [e.id, e.name]));
   return rows.map((r) => ({
     id: str(r.id), name: str(r.name), phone: str(r.phone), role: str(r.role, 'MR') as Role,
-    territory: str(r.territory, ''), managerName: '', joiningDate: datePart(str(r.joiningDate)),
-    requestedBy: str(r.requestedBy), requestedAt: str(r.createdAt),
+    territory: str(r.territory, ''), managerName: names.get(str(r.managerId)) ?? '', joiningDate: datePart(str(r.joiningDate)),
+    requestedBy: names.get(str(r.requestedBy)) ?? str(r.requestedBy), requestedAt: str(r.createdAt),
     status: str(r.status, 'PENDING') as JoinerRequest['status'],
   }));
 }
-export async function decideJoiner(id: string, approve: boolean, reason?: string): Promise<void> {
+export interface JoinerCredentials { loginId: string; tempPassword: string }
+export async function decideJoiner(id: string, approve: boolean, reason?: string): Promise<JoinerCredentials | null> {
   if (demoMode) {
     const r = demo.joinerRequests.find((x) => x.id === id);
     if (r) {
@@ -281,13 +358,30 @@ export async function decideJoiner(id: string, approve: boolean, reason?: string
       }
       demo.auditLog.unshift({ id: `au-${Date.now()}`, at: new Date().toISOString().slice(0, 16).replace('T', ' '), actor: 'You', actorRole: 'COMPANY_ADMIN', action: approve ? 'Joiner request approved' : 'Joiner request rejected', entity: `Employee ${r.name}`, detail: reason ?? (approve ? 'Account created (Scheduled). Temporary password issued, valid 48 hours.' : 'Request rejected.') });
     }
+    return null;
+  }
+  // FULL-CHECK fix: the approve response carries the one-time login ID +
+  // temporary password; the old code discarded it, so the new employee
+  // could never be told how to log in.
+  const r = asRaw(await api.post<unknown>(`/employees/requests/${id}/${approve ? 'approve' : 'reject'}`, { reason }));
+  return approve && r.tempPassword ? { loginId: str(r.loginId), tempPassword: str(r.tempPassword) } : null;
+}
+export async function requestJoiner(input: { name: string; phone: string; role: string; territory?: string; joiningDate: string; managerId?: string }): Promise<void> {
+  if (demoMode) {
+    demo.joinerRequests.unshift({
+      id: `jr-${Date.now()}`, name: input.name, phone: input.phone, role: input.role as Role,
+      territory: input.territory ?? '', managerName: 'You', joiningDate: input.joiningDate,
+      requestedBy: 'You', requestedAt: new Date().toISOString().slice(0, 16).replace('T', ' '), status: 'PENDING',
+    });
     return;
   }
-  await api.post(`/employees/requests/${id}/${approve ? 'approve' : 'reject'}`, { reason });
+  await api.post('/employees/requests', input);
 }
-export async function suspendEmployee(id: string): Promise<void> {
+export async function suspendEmployee(id: string, reason: string): Promise<void> {
   if (demoMode) { const e = demo.employees.find((x) => x.id === id); if (e) e.state = 'SUSPENDED'; return; }
-  await api.post(`/employees/${id}/suspend`);
+  // FULL-CHECK fix: backend requires {reason}; the old call sent no body
+  // and every live Suspend click failed with 400.
+  await api.post(`/employees/${id}/suspend`, { reason });
 }
 export async function exitRequest(id: string, reason: string, lastDay: string): Promise<void> {
   if (demoMode) {
@@ -301,6 +395,10 @@ export async function exitRequest(id: string, reason: string, lastDay: string): 
 export async function exitApprove(id: string): Promise<void> {
   if (demoMode) { const e = demo.employees.find((x) => x.id === id); if (e) e.state = 'EXIT_APPROVED'; return; }
   await api.post(`/employees/${id}/exit-approve`);
+}
+export async function exitReject(id: string, reason: string): Promise<void> {
+  if (demoMode) { const e = demo.employees.find((x) => x.id === id); if (e) e.state = 'ACTIVE'; return; }
+  await api.post(`/employees/${id}/exit-reject`, { reason });
 }
 
 export async function getDeviceRequests(): Promise<DeviceRequest[]> {
@@ -335,9 +433,32 @@ export async function decideDevice(id: string, approve: boolean): Promise<void> 
 
 export async function getDoctors(): Promise<Doctor[]> {
   if (demoMode) return [...demo.doctors];
-  const [doctorRows, clinicRows] = await Promise.all([liveList('/doctors'), liveList('/clinics')]);
-  const clinics = new Map(clinicRows.map((c) => [str(c.id), c]));
-  return doctorRows.map((r) => mapDoctor(r, clinics));
+  const [doctorRows, clinicRows, employees] = await Promise.all([liveList('/doctors'), liveList('/clinics'), getEmployees()]);
+  const clinicsByDoctor = new Map(clinicRows.map((c) => [str(c.doctorId), c]));
+  const names = new Map(employees.map((e) => [e.id, e.name]));
+  return doctorRows.map((r) => mapDoctor(r, clinicsByDoctor, names));
+}
+export async function createDoctor(input: { name: string; specialization: string; doctorClass: string; territory?: string; assignedMrId?: string }): Promise<void> {
+  if (demoMode) {
+    demo.doctors.push({
+      id: `dr-${Date.now()}`, name: input.name, specialization: input.specialization,
+      doctorClass: input.doctorClass as 'A' | 'B' | 'C', clinicId: '', clinicName: '—',
+      assignedMr: '', territory: input.territory ?? '', status: 'Active',
+      suggestedVisitsPerMonth: input.doctorClass === 'A' ? 4 : input.doctorClass === 'B' ? 2 : 1,
+    });
+    return;
+  }
+  await api.post('/doctors', input);
+}
+export async function createClinic(input: { doctorId: string; name: string; address: string; lat: number; lng: number; radiusM?: number; visitingHours?: string }): Promise<void> {
+  if (demoMode) {
+    demo.clinics.push({
+      id: `cl-${Date.now()}`, name: input.name, address: input.address, lat: input.lat, lng: input.lng,
+      radiusM: input.radiusM ?? 40, territory: '—', visitingHours: input.visitingHours ?? '09:00 – 17:00', status: 'Approved',
+    });
+    return;
+  }
+  await api.post('/clinics', input);
 }
 export async function getClinics(): Promise<Clinic[]> {
   if (demoMode) return [...demo.clinics];
@@ -378,7 +499,9 @@ export async function decideClinic(id: string, approve: boolean): Promise<void> 
 
 export async function getTourPlans(month: string, employeeId?: string): Promise<TourPlan[]> {
   const all = demo.tourPlans.filter((p) => p.month === month && (!employeeId || p.employeeId === employeeId));
-  const q = `/tour-plans?month=${month}${employeeId ? `&employeeId=${employeeId}` : ''}`;
+  const params = new URLSearchParams({ month });
+  if (employeeId) params.set('employeeId', employeeId);
+  const q = `/tour-plans?${params.toString()}`;
   if (demoMode) return all;
   try {
     const plans = unwrap<Raw>(await api.get<unknown>(q));
@@ -421,15 +544,25 @@ export async function approvePlan(id: string): Promise<void> {
   if (demoMode) { const p = demo.tourPlans.find((x) => x.id === id); if (p) p.status = 'Approved'; return; }
   await api.post(`/tour-plans/${id}/approve`);
 }
-export async function copyPreviousPlan(employeeId: string, month: string): Promise<void> {
+export async function createTourPlan(employeeId: string, month: string): Promise<void> {
   if (demoMode) {
-    const prev = demo.tourPlans.find((p) => p.employeeId === employeeId);
+    const emp = demo.employees.find((e) => e.id === employeeId);
+    demo.tourPlans.push({ id: `tp-${Date.now()}`, employeeId, employeeName: emp?.name ?? employeeId, month, status: 'Draft', entries: [], updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' ') });
+    return;
+  }
+  await api.post('/tour-plans', { employeeId, month });
+}
+export async function copyPreviousPlan(planId: string, month: string): Promise<void> {
+  if (demoMode) {
+    const prev = demo.tourPlans.find((p) => p.id === planId);
     if (prev) {
       demo.tourPlans.push({ ...prev, id: `${prev.id}-copy`, month, status: 'Draft', updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' ') });
     }
     return;
   }
-  await api.post(`/tour-plans/${employeeId}/copy-previous`, { month });
+  // FULL-CHECK fix: backend route is /tour-plans/:planId/copy-previous;
+  // the old code passed the employeeId and every live click 404'd.
+  await api.post(`/tour-plans/${planId}/copy-previous`, { month });
 }
 export async function addPlanEntry(planId: string, entry: { date: string; startTime: string; endTime: string; doctorId: string; clinicId?: string }): Promise<void> {
   if (demoMode) {
@@ -450,18 +583,22 @@ export async function getAttendance(from: string, to: string): Promise<Attendanc
   const rows = demo.attendance.filter((a) => a.date >= from && a.date <= to);
   if (demoMode) return rows;
   const [list, employees] = await Promise.all([
-    liveList(`/attendance?from=${from}&to=${to}`),
+    liveList(`/attendance?${new URLSearchParams({ from, to }).toString()}`),
     getEmployees(),
   ]);
   const names = new Map(employees.map((e) => [e.id, e.name]));
   return list.map((r) => mapAttendance(r, names));
 }
-export async function getVisits(status?: string): Promise<Visit[]> {
+export async function getVisits(status?: string, employeeId?: string): Promise<Visit[]> {
   const rows = status ? demo.visits.filter((v) => v.status === status) : [...demo.visits];
-  if (demoMode) return rows;
+  if (demoMode) return employeeId ? rows.filter((v) => v.employeeId === employeeId) : rows;
+  const params = new URLSearchParams();
+  if (status) params.set('status', status.toUpperCase().replace(/ /g, '_'));
+  if (employeeId) params.set('employeeId', employeeId);
+  const suffix = params.toString() ? `?${params.toString()}` : '';
   const [list, doctors, clinics, employees] = await Promise.all([
     // The API stores UPPERCASE statuses; the UI filter is Title Case.
-    liveList(`/visits${status ? `?status=${status.toUpperCase().replace(/ /g, '_')}` : ''}`),
+    liveList(`/visits${suffix}`),
     getDoctors(), liveList('/clinics'), getEmployees(),
   ]);
   const lookups = {
@@ -495,8 +632,8 @@ export async function getApprovals(): Promise<ApprovalItem[]> {
     items.push({
       id: `jr:${str(j.id)}`, kind: 'Joiner',
       title: `Joiner request — ${str(j.name)}`,
-      detail: `${str(j.role)} · ${str(j.territory)} · joining ${datePart(str(j.joiningDate))}`,
-      requestedBy: employees.get(str(j.requestedBy))?.name ?? str(j.requestedBy),
+      detail: [str(j.companyName), str(j.role), str(j.territory), `joining ${datePart(str(j.joiningDate))}`].filter(Boolean).join(' · '),
+      requestedBy: str(j.requestedByName) || employees.get(str(j.requestedBy))?.name || str(j.requestedBy),
       requestedAt: str(j.createdAt), status: 'PENDING',
     });
   }
@@ -529,25 +666,66 @@ export async function getApprovals(): Promise<ApprovalItem[]> {
       requestedAt: str(v.startTime), status: 'PENDING',
     });
   }
+  const leaveRequests = Array.isArray(r.leaveRequests) ? (r.leaveRequests as Raw[]) : [];
+  for (const l of leaveRequests) {
+    const employeeName = employees.get(str(l.employeeId))?.name ?? str(l.employeeId);
+    const startDate = datePart(str(l.startDate));
+    const endDate = datePart(str(l.endDate));
+    const dateRange = startDate && endDate && startDate !== endDate ? `${startDate} to ${endDate}` : startDate || endDate;
+    const reason = str(l.reason);
+    items.push({
+      id: `leave:${str(l.id)}`, kind: 'Leave',
+      title: `${str(l.type) === 'WEATHER' ? 'Weather' : 'Paid'} leave — ${employeeName}`,
+      detail: [dateRange, reason].filter(Boolean).join(' · '),
+      requestedBy: employeeName,
+      requestedAt: str(l.createdAt), status: 'PENDING',
+    });
+  }
+  const exitRequests = Array.isArray(r.exitRequests) ? (r.exitRequests as Raw[]) : [];
+  for (const e of exitRequests) {
+    items.push({
+      id: `exit:${str(e.id)}`, kind: 'Exit',
+      title: `Exit request — ${str(e.name)}`,
+      detail: [str(e.companyName), str(e.role), str(e.territory), str(e.loginId)].filter(Boolean).join(' · '),
+      requestedBy: str(e.name), requestedAt: str(e.updatedAt), status: 'PENDING',
+    });
+  }
   return items;
 }
-export async function decideApproval(id: string, approve: boolean): Promise<void> {
+export async function decideApproval(id: string, approve: boolean): Promise<JoinerCredentials | null> {
   if (demoMode) {
     const a = demo.approvals.find((x) => x.id === id);
     if (a) a.status = approve ? 'APPROVED' : 'REJECTED';
     // Mirror into the underlying queue so both screens stay consistent.
     const jr = demo.joinerRequests.find((x) => `ap-jr-${x.id.slice(3)}` === id || a?.title.includes(x.name));
     if (jr) void decideJoiner(jr.id, approve);
-    return;
+    if (a?.kind === 'Exit') {
+      const emp = demo.employees.find((x) => a.title.includes(x.name));
+      if (emp) emp.state = approve ? 'EXIT_APPROVED' : 'ACTIVE';
+    }
+    return null;
   }
   // Step 4 fix: there is NO POST /dashboard/approvals/:id/approve endpoint —
   // the old code 404'd every live decision. Route by the id prefix set in
   // getApprovals() to the real per-kind endpoint.
   const [kind, realId] = id.split(':');
-  if (kind === 'jr') return decideJoiner(realId, approve);
-  if (kind === 'dev') return decideDevice(realId, approve);
-  if (kind === 'cl') return decideClinic(realId, approve);
-  if (kind === 'visit') return reviewVisit(realId, approve ? 'approve' : 'flag');
+  if (kind === 'jr') return decideJoiner(realId, approve, approve ? undefined : 'Rejected by Head Office.');
+  if (kind === 'dev') { await decideDevice(realId, approve); return null; }
+  if (kind === 'cl') { await decideClinic(realId, approve); return null; }
+  // FULL-CHECK fix: Reject on a flagged visit used to only keep it flagged.
+  if (kind === 'visit') { await reviewVisit(realId, approve ? 'approve' : 'reject'); return null; }
+  if (kind === 'exit') {
+    if (approve) await exitApprove(realId);
+    else await exitReject(realId, 'Rejected by Head Office.');
+    return null;
+  }
+  if (kind === 'leave') {
+    // The approvals UI has no reason input, but the backend requires one on
+    // reject — send a sensible default (cf. decideJoiner's {reason} body).
+    if (approve) await api.post(`/leave-requests/${realId}/approve`);
+    else await api.post(`/leave-requests/${realId}/reject`, { reason: 'Rejected by manager' });
+    return null;
+  }
   throw new ApiError('VALIDATION_ERROR', `Unknown approval id: ${id}`);
 }
 
@@ -568,14 +746,21 @@ export async function getAuditLogs(): Promise<AuditEntry[]> {
   });
 }
 
-export async function getPolicy(): Promise<Policy> {
+export async function getPolicy(companyId?: string): Promise<Policy> {
   if (demoMode) return { ...demo.defaultPolicy };
+  if (companyId) {
+    const versions = unwrap<Raw>(await api.get<unknown>(`/companies/${companyId}/policies`));
+    if (versions.length > 0) return mapPolicy(versions[versions.length - 1]);
+  }
   return mapPolicy(asRaw(await api.get<unknown>('/me/policy')));
 }
-export async function getPolicyHistory(): Promise<Policy[]> {
+export async function getPolicyHistory(companyId?: string): Promise<Policy[]> {
   if (demoMode) return [...demo.policyHistory];
-  const companyId = await getMyCompanyId();
-  const versions = unwrap<Raw>(await api.get<unknown>(`/companies/${companyId}/policies`));
+  const id = companyId ?? (await getMyCompanyId());
+  // FULL-CHECK fix: Super Admin has no companyId, so this used to call
+  // /companies//policies and the whole Settings page 404'd for them.
+  if (!id) return [];
+  const versions = unwrap<Raw>(await api.get<unknown>(`/companies/${id}/policies`));
   return versions.map(mapPolicy);
 }
 
@@ -587,7 +772,7 @@ async function getMyCompanyId(): Promise<string> {
   return myCompanyId;
 }
 
-export async function savePolicy(next: Policy): Promise<Policy> {
+export async function savePolicy(next: Policy, companyId?: string): Promise<Policy> {
   if (demoMode) {
     const saved: Policy = { ...next, version: `v1.${demo.policyHistory.length}`, effectiveFrom: new Date().toISOString().slice(0, 10) };
     demo.policyHistory.push(saved);
@@ -611,8 +796,9 @@ export async function savePolicy(next: Policy): Promise<Policy> {
     visitSuggestion: { A: next.visitSuggestionA, B: next.visitSuggestionB, C: next.visitSuggestionC },
     mockLocationAction: next.mockLocationAction, deviceApprovalBy: next.deviceApprovalBy,
   };
-  const companyId = await getMyCompanyId();
-  const rec = asRaw(await api.post<unknown>(`/companies/${companyId}/policies`, { settings }));
+  const id = companyId ?? (await getMyCompanyId());
+  if (!id) throw new ApiError('VALIDATION_ERROR', 'Choose a company before publishing policy.');
+  const rec = asRaw(await api.post<unknown>(`/companies/${id}/policies`, { settings }));
   return mapPolicy(rec);
 }
 
@@ -635,14 +821,20 @@ export async function getDashboardToday(): Promise<DashboardToday> {
 }
 
 export interface ReportRow { [key: string]: string | number }
-export async function getReport(kind: 'attendance' | 'plan-compliance' | 'visits' | 'flagged'): Promise<ReportRow[]> {
+export async function getReport(kind: 'attendance' | 'plan-compliance' | 'visits' | 'flagged', from?: string, to?: string): Promise<ReportRow[]> {
+  // FULL-CHECK fix: the From/To inputs were never sent — Run report
+  // always returned the same rows whatever range was picked.
+  const range = new URLSearchParams();
+  if (from) range.set('from', from);
+  if (to) range.set('to', to);
+  const qs = range.toString() ? `?${range.toString()}` : '';
   if (!demoMode) {
     try {
       // Step 4 fix: the report endpoints return aggregates, not row arrays —
       // the old code unwrapped them into [] (empty reports in live mode).
       const employees = new Map((await getEmployees()).map((e) => [e.id, e.name]));
       if (kind === 'visits') {
-        const r = asRaw(await api.get<unknown>('/reports/visits'));
+        const r = asRaw(await api.get<unknown>(`/reports/visits${qs}`));
         const byStatus = asRaw(r.byStatus);
         const rows: ReportRow[] = [
           { Metric: 'Total visits', Count: num(r.total) },
@@ -656,16 +848,17 @@ export async function getReport(kind: 'attendance' | 'plan-compliance' | 'visits
         return rows;
       }
       if (kind === 'attendance') {
-        const r = asRaw(await api.get<unknown>('/reports/attendance'));
+        const r = asRaw(await api.get<unknown>(`/reports/attendance${qs}`));
         const byEmployee = Array.isArray(r.byEmployee) ? (r.byEmployee as Raw[]) : [];
         return byEmployee.map((b) => ({
           Employee: employees.get(str(b.employeeId)) ?? str(b.employeeId),
           Days: num(b.days), Late: num(b.late),
           'Early departure': num(b.earlyDeparture), 'Auto-closed': num(b.autoClosed),
+          'Leave days': num(b.leaveDays),
         }));
       }
       if (kind === 'plan-compliance') {
-        const r = asRaw(await api.get<unknown>('/reports/plan-compliance'));
+        const r = asRaw(await api.get<unknown>(`/reports/plan-compliance${from ? `?month=${from.slice(0, 7)}` : ''}`));
         const rows = Array.isArray(r.rows) ? (r.rows as Raw[]) : [];
         return rows.map((b) => ({
           Employee: employees.get(str(b.employeeId)) ?? str(b.employeeId),
@@ -674,7 +867,7 @@ export async function getReport(kind: 'attendance' | 'plan-compliance' | 'visits
           'On time (Verified)': num(b.onTime), 'Compliance %': num(b.compliancePct),
         }));
       }
-      const flagged = unwrap<Raw>(await api.get<unknown>('/reports/flagged'));
+      const flagged = unwrap<Raw>(await api.get<unknown>(`/reports/flagged${qs}`));
       const [doctors, clinics] = await Promise.all([getDoctors(), liveList('/clinics')]);
       const doctorById = new Map(doctors.map((d) => [d.id, d]));
       const clinicById = new Map(clinics.map((c) => [str(c.id), c]));
@@ -710,6 +903,14 @@ export async function getReport(kind: 'attendance' | 'plan-compliance' | 'visits
 export function toCsv(rows: ReportRow[]): string {
   if (rows.length === 0) return '';
   const keys = Object.keys(rows[0]);
-  const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
+  // SECURITY-AUDIT fix: neutralise CSV formula injection. A cell starting
+  // with = + - @ (or tab/CR) runs as a formula in Excel/Sheets, and rows
+  // contain user-controlled names (employees, doctors, clinics, DCR text).
+  // Prefixing with a single quote keeps the value as plain text.
+  const esc = (v: string | number) => {
+    const s = String(v);
+    const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+    return `"${safe.replace(/"/g, '""')}"`;
+  };
   return [keys.map(esc).join(','), ...rows.map((r) => keys.map((k) => esc(r[k])).join(','))].join('\n');
 }

@@ -1,16 +1,18 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { Store } from '../store/store';
 import { JwtAuthGuard, Roles, RolesGuard } from '../common/guards';
 import { CurrentUser } from '../common/auth-context';
 import { badRequest, conflict, notFound, paginate, parsePage, requireFields } from '../common/errors';
 import { ScopeService } from '../common/scope';
 import { NotificationsService } from '../notifications/notifications.service';
+import { VerificationService } from '../verification/verification.service';
 import type { Clinic, ClinicRequest, Doctor, GpsReading, User } from '../store/types';
+import { assertSignedFieldAction } from '../common/device-signature';
 
 @Controller()
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class DoctorsController {
-  constructor(private store: Store, private scope: ScopeService, private notifications: NotificationsService) {}
+  constructor(private store: Store, private scope: ScopeService, private notifications: NotificationsService, private verify: VerificationService) {}
 
   // ---- Doctors ----
   @Get('doctors') listDoctors(@CurrentUser() u: User, @Query() q: Record<string, unknown>) {
@@ -61,6 +63,9 @@ export class DoctorsController {
     requireFields(b, ['doctorId', 'name', 'address', 'lat', 'lng']);
     if (!u.companyId) throw badRequest('No company');
     const doc = this.store.doctors.get(String(b.doctorId)); if (!doc) throw notFound('Doctor not found');
+    // SECURITY-AUDIT fix: the doctor lookup had no tenant check — a
+    // manager could attach a clinic to another company's doctor.
+    if (doc.companyId !== u.companyId) throw notFound('Doctor not found');
     const c: Clinic = { id: this.store.id(), companyId: u.companyId, doctorId: doc.id, name: String(b.name), address: String(b.address), lat: Number(b.lat), lng: Number(b.lng), radiusM: b.radiusM ? Number(b.radiusM) : null, workingDays: Array.isArray(b.workingDays) ? (b.workingDays as string[]) : undefined, visitingHours: b.visitingHours ? String(b.visitingHours) : undefined, territory: b.territory ? String(b.territory) : undefined, status: 'APPROVED', createdAt: this.store.now(), updatedAt: this.store.now() };
     this.store.clinics.set(c.id, c);
     this.store.audit(u.companyId, u.id, u.role, 'CLINIC_CREATED', 'Clinic', c.id);
@@ -89,12 +94,26 @@ export class DoctorsController {
   }
 
   // ---- Clinic pinning requests (LOC-1..LOC-4) ----
-  @Post('clinics/requests') requestPin(@CurrentUser() u: User, @Body() b: Record<string, unknown>) {
+  @Post('clinics/requests') requestPin(@CurrentUser() u: User, @Body() b: Record<string, unknown>, @Headers('x-device-id') deviceId: string | undefined) {
     requireFields(b, ['doctorName', 'specialization', 'doctorClass', 'clinicName', 'address', 'readings']);
     if (!u.companyId) throw badRequest('No company');
+    // Clinic pinning anchors every later geofence check, so the request
+    // must be signed by the employee's approved device (clinic.request).
+    assertSignedFieldAction(this.store, u, deviceId, 'clinic.request', b);
+    // SECURITY-AUDIT fix: a supplied doctorId was never tenant-checked —
+    // a pin request could reference another company's doctor.
+    if (b.doctorId) {
+      const doc = this.store.doctors.get(String(b.doctorId));
+      if (!doc || doc.companyId !== u.companyId) throw notFound('Doctor not found');
+    }
     const readings = b.readings as GpsReading[];
     if (!Array.isArray(readings) || !readings.length) throw badRequest('readings (GPS readings over ~15s) are required');
     if (readings.some(r => r.mock)) throw badRequest('Mock location detected in pinning readings. Pinning is blocked.');
+    // M13 fix: a pinning request used to accept any lat/lng/accuracy the
+    // client invented — the pinned clinic location is the anchor every
+    // later geofence check trusts, so validate shape/freshness here too.
+    const pinErrors = this.verify.validateReadings(readings, { referenceTime: this.store.now(), maxAgeMinutes: 15 });
+    if (pinErrors.length) throw badRequest(`Invalid GPS readings: ${pinErrors.join('; ')}`);
     const best = [...readings].sort((a, b2) => a.accuracy - b2.accuracy)[0]; // LOC-1: keep most accurate
     const r: ClinicRequest = { id: this.store.id(), companyId: u.companyId, doctorId: b.doctorId ? String(b.doctorId) : null, doctorName: String(b.doctorName), specialization: String(b.specialization), doctorClass: String(b.doctorClass) as ClinicRequest['doctorClass'], clinicName: String(b.clinicName), address: String(b.address), readings, lat: best.lat, lng: best.lng, signboardPhotoKey: b.signboardPhotoKey ? String(b.signboardPhotoKey) : null, radiusRequested: b.radiusM ? Number(b.radiusM) : null, status: 'PENDING', requestedBy: u.id, createdAt: this.store.now(), updatedAt: this.store.now() };
     this.store.clinicRequests.set(r.id, r);

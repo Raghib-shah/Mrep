@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import * as crypto from 'crypto';
 
 /** Provider interfaces — explicit stubs only, never faked as real (CONTRACT).
  *  Real FCM/APNs, SMS/WhatsApp and Play Integrity/App Attest are wired
@@ -24,7 +25,9 @@ export class StubOtpService implements OtpProvider {
     this.log.log(`[STUB OTP] phone=${phone} code=${code} — not actually sent`);
     return { sent: false, channel: 'stub-sms-whatsapp' };
   }
-  generateCode(): string { return String(Math.floor(100000 + Math.random() * 900000)); }
+  // SECURITY-AUDIT fix: Math.random() is predictable — OTP codes must
+  // come from a cryptographic RNG.
+  generateCode(): string { return String(100000 + crypto.randomInt(900000)); }
 }
 @Injectable()
 export class StubAttestationService implements AttestationProvider {
