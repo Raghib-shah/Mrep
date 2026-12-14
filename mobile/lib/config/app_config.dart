@@ -36,6 +36,23 @@ class AppConfig {
     defaultValue: '',
   );
 
+  /// TESTING ONLY (2026-12-14): lets a developer run the app on an
+  /// Android emulator / iOS simulator for local testing, e.g.
+  ///   flutter run --dart-define=ALLOW_EMULATOR=true \
+  ///     --dart-define=API_URL=http://10.0.2.2:3000/api/v1
+  ///
+  /// This define ALONE never weakens a shipped build: the gate only
+  /// honours it in non-release builds (debug/profile). In a release
+  /// build (kReleaseMode) it is ignored completely and an emulator
+  /// always blocks — see emulatorBypassAllowed() in
+  /// lib/services/location_gate.dart. Every other gate check (mock
+  /// location, rooted device, re-signed app, hooks) still applies
+  /// exactly as before, emulator or not.
+  static const bool allowEmulatorDefine = bool.fromEnvironment(
+    'ALLOW_EMULATOR',
+    defaultValue: false,
+  );
+
   static const String appName = 'M-REP';
   static const String companyName = 'Nova Pharma (Pvt) Ltd';
   static const String appVersion = '1.0.0';

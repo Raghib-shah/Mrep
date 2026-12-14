@@ -1,9 +1,24 @@
 import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:geolocator/geolocator.dart' as geo;
 
+import '../config/app_config.dart';
 import '../models/models.dart';
 import 'device_hardening.dart';
 import 'geolocator_location_service.dart';
+
+/// TESTING ONLY: may the emulator verdict be skipped?
+///
+/// True ONLY when the developer explicitly built with
+/// `--dart-define=ALLOW_EMULATOR=true` AND this is not a release
+/// build. A release build ignores the define completely — an
+/// emulator always blocks there, no exceptions. Kept as a pure
+/// function so the release behaviour is unit-testable (kReleaseMode
+/// itself is a compile-time constant tests cannot flip).
+bool emulatorBypassAllowed({
+  required bool defineValue,
+  required bool releaseMode,
+}) =>
+    defineValue && !releaseMode;
 
 /// App-open location integrity gate (user requirement, 2026-12-12).
 ///
@@ -235,11 +250,22 @@ class LocationGate {
     required this.openLocationSettings,
     required this.openAppSettings,
     DeviceHardeningService? hardening,
+    bool? allowEmulatorForTesting,
   })  : _service = service,
-        _hardening = hardening ?? SafeDeviceHardeningService();
+        _hardening = hardening ?? SafeDeviceHardeningService(),
+        _allowEmulatorForTesting = allowEmulatorForTesting ??
+            emulatorBypassAllowed(
+              defineValue: AppConfig.allowEmulatorDefine,
+              releaseMode: kReleaseMode,
+            );
 
   final GeolocatorLocationService _service;
   final DeviceHardeningService _hardening;
+
+  /// Testing-only emulator bypass (see [emulatorBypassAllowed]).
+  /// Injectable for tests; production value comes from the
+  /// ALLOW_EMULATOR dart-define and can never be true in release.
+  final bool _allowEmulatorForTesting;
   final Future<bool> Function() openLocationSettings;
   final Future<bool> Function() openAppSettings;
 
@@ -272,7 +298,13 @@ class LocationGate {
         if (signals.rootedOrJailbroken) {
           return LocationGateResult.rootedDevice;
         }
-        if (signals.emulator) return LocationGateResult.emulatorDevice;
+        // Emulator blocks live mode — except a developer's own
+        // non-release test build with ALLOW_EMULATOR=true (never in
+        // release; see emulatorBypassAllowed). All other verdicts
+        // above/below still apply on an emulator exactly as before.
+        if (signals.emulator && !_allowEmulatorForTesting) {
+          return LocationGateResult.emulatorDevice;
+        }
         if (signals.hookDetected ||
             (kReleaseMode && signals.debuggerAttached)) {
           return LocationGateResult.hookDetected;

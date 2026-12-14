@@ -28,6 +28,7 @@ class FakeHardeningService implements DeviceHardeningService {
 LocationGate _gate(
   FakeGeolocatorAdapter adapter, {
   DeviceHardeningService? hardening,
+  bool? allowEmulatorForTesting,
 }) =>
     LocationGate(
       service: GeolocatorLocationService(
@@ -37,6 +38,7 @@ LocationGate _gate(
       hardening: hardening ?? FakeHardeningService(),
       openLocationSettings: () async => true,
       openAppSettings: () async => true,
+      allowEmulatorForTesting: allowEmulatorForTesting,
     );
 
 FakeGeolocatorAdapter _cleanAdapter() => FakeGeolocatorAdapter(
@@ -86,6 +88,79 @@ void main() {
         (await _gate(_cleanAdapter(), hardening: h).check(demoMode: true))
             .status,
         LocationGateStatus.passed,
+      );
+    });
+
+    test('emulator passes live mode ONLY with the testing bypass', () async {
+      final FakeHardeningService h = FakeHardeningService(
+        signals: const DeviceHardeningSignals(emulator: true),
+      );
+      // Default (no ALLOW_EMULATOR define): still blocks.
+      expect(
+        (await _gate(_cleanAdapter(), hardening: h).check(demoMode: false))
+            .status,
+        LocationGateStatus.emulatorDevice,
+      );
+      // Non-release build + ALLOW_EMULATOR=true: emulator verdict is
+      // skipped and the (clean) GPS verdicts decide.
+      expect(
+        (await _gate(_cleanAdapter(),
+                hardening: h, allowEmulatorForTesting: true)
+            .check(demoMode: false))
+            .status,
+        LocationGateStatus.passed,
+      );
+    });
+
+    test('emulator bypass never weakens the other gate checks', () async {
+      // Emulator + rooted: rooted still blocks even with the bypass.
+      final LocationGateResult rooted = await _gate(
+        _cleanAdapter(),
+        hardening: FakeHardeningService(
+          signals: const DeviceHardeningSignals(
+            emulator: true,
+            rootedOrJailbroken: true,
+          ),
+        ),
+        allowEmulatorForTesting: true,
+      ).check(demoMode: false);
+      expect(rooted.status, LocationGateStatus.rootedDevice);
+      expect(rooted.blocks, isTrue);
+
+      // Emulator + re-signed app: tampered still blocks.
+      final LocationGateResult tampered = await _gate(
+        _cleanAdapter(),
+        hardening: FakeHardeningService(
+          signals: const DeviceHardeningSignals(
+            emulator: true,
+            signatureSha256:
+                '0000000000000000000000000000000000000000000000000000000000000000',
+          ),
+        ),
+        allowEmulatorForTesting: true,
+      ).check(demoMode: false);
+      expect(tampered.status, LocationGateStatus.tamperedApp);
+      expect(tampered.blocks, isTrue);
+    });
+
+    test('release build can never bypass the emulator block', () {
+      // Decision logic directly: the define is honoured only outside
+      // release builds, whatever value it carries.
+      expect(
+        emulatorBypassAllowed(defineValue: true, releaseMode: true),
+        isFalse,
+      );
+      expect(
+        emulatorBypassAllowed(defineValue: false, releaseMode: true),
+        isFalse,
+      );
+      expect(
+        emulatorBypassAllowed(defineValue: true, releaseMode: false),
+        isTrue,
+      );
+      expect(
+        emulatorBypassAllowed(defineValue: false, releaseMode: false),
+        isFalse,
       );
     });
 
